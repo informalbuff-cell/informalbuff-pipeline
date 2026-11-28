@@ -84,11 +84,15 @@ jobs:
 
       # Older stories were written from the wire teaser alone. Upgrade two an
       # hour with the full-story writer until the archive matches the new standard.
-      - name: Upgrade two thin articles
+      # One story per request: a batch of two can pass the function's time
+      # limit and the connection drops with no result.
+      - name: Upgrade three thin articles
         run: |
-          curl -s --max-time 240 -X POST \
-            -H "x-ingest-key: $INGEST_API_KEY" \
-            "$SITE_URL/api/admin/rewrite?batch=2" | head -c 400; echo
+          for i in 1 2 3; do
+            curl -s --max-time 90 -X POST \
+              -H "x-ingest-key: $INGEST_API_KEY" \
+              "$SITE_URL/api/admin/rewrite?batch=1" | head -c 300; echo
+          done
 
       # Every article must carry a visual. Anything the writer left without a
       # photo gets one from the source, or the generated card as a last resort.
