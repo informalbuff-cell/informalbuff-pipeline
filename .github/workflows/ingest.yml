@@ -172,10 +172,10 @@ jobs:
           if ! ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 reel/out/reel.mp4 | grep -q audio; then
             echo "::error::reel has no audio stream"; exit 1
           fi
-          # Every reel is a trial: shown to non-followers only, graduated
-          # automatically when it performs. With a small follower base the
-          # follower feed was never the audience anyway.
-          export REEL_TRIAL=1
+          # Trial reels are refused for this app: "Application does not have
+          # permission for this action". Publishing normally until Meta grants
+          # the capability, rather than burning a container on every run.
+          # export REEL_TRIAL=1
           export REEL_COVER_SLUGS=$(cat reel/out/cover-slugs.txt 2>/dev/null || true)
           export REEL_COVER_SLUG=$(cat reel/out/cover-slug.txt 2>/dev/null || true)
           # One retry covers a throttle that clears in seconds; past that the run
