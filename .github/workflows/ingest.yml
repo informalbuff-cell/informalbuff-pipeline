@@ -66,7 +66,7 @@ jobs:
           for i in $(seq 1 $ROUNDS); do
             code=$(curl -s --max-time 240 -o write.json -w "%{http_code}" \
               -H "x-ingest-key: $INGEST_API_KEY" \
-              "$SITE_URL/api/cron/write?limit=2&perDesk=1") || code=000
+              "$SITE_URL/api/cron/write?limit=1&perDesk=1") || code=000
             head -c 400 write.json 2>/dev/null; echo
             if [ "$code" = "503" ]; then echo "writer not configured — nothing published"; break; fi
             if [ "$code" != "200" ]; then echo "write call $i returned $code — continuing"; continue; fi
