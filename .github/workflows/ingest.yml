@@ -60,8 +60,8 @@ jobs:
           # timeout must never fail the whole job — the push still has to run.
           # Edition hours push afterwards, so they write less and ship sooner.
           case "$HOUR" in
-            00|07|12|15) ROUNDS=2 ;;
-            *) ROUNDS=3 ;;
+            00|07|12|15) ROUNDS=3 ;;
+            *) ROUNDS=4 ;;
           esac
           for i in $(seq 1 $ROUNDS); do
             code=$(curl -s --max-time 240 -o write.json -w "%{http_code}" \
