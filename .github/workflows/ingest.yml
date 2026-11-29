@@ -172,10 +172,10 @@ jobs:
           if ! ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 reel/out/reel.mp4 | grep -q audio; then
             echo "::error::reel has no audio stream"; exit 1
           fi
-          # Afternoon and night reels run as trials: shown to non-followers, so
-          # they test the hook on a cold audience instead of the same few people.
-          HOUR_NOW=$(date -u +%H)
-          case "$HOUR_NOW" in 07|08|15|16) export REEL_TRIAL=1 ;; esac
+          # Every reel is a trial: shown to non-followers only, graduated
+          # automatically when it performs. With a small follower base the
+          # follower feed was never the audience anyway.
+          export REEL_TRIAL=1
           export REEL_COVER_SLUGS=$(cat reel/out/cover-slugs.txt 2>/dev/null || true)
           export REEL_COVER_SLUG=$(cat reel/out/cover-slug.txt 2>/dev/null || true)
           # One retry covers a throttle that clears in seconds; past that the run

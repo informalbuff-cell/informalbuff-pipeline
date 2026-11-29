@@ -85,6 +85,25 @@ export async function publishReel({ igUserId, token, videoUrl, caption, coverUrl
   try {
     container = await graph(`${igUserId}/media`, body)
   } catch (err) {
+    // A rejected trial parameter must never cost the reel: fall back to a
+    // normal reel and say so in the log.
+    if (body.trial_params) {
+      console.warn(`trial rejected (${err.message}) — publishing as a normal reel`)
+      delete body.trial_params
+      try {
+        container = await graph(`${igUserId}/media`, body)
+      } catch (err2) {
+        if (coverUrl) {
+          delete body.cover_url
+          container = await graph(`${igUserId}/media`, body)
+        } else {
+          throw err2
+        }
+      }
+      await waitForContainer(container.id, token)
+      const published = await graph(`${igUserId}/media_publish`, { creation_id: container.id, access_token: token })
+      return published.id
+    }
     // A bad cover URL must not cost the reel; retry without it.
     if (coverUrl) {
       console.warn(`cover rejected (${err.message}) — retrying without it`)
