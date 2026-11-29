@@ -114,7 +114,9 @@ if (releaseHostingConfigured()) {
 const result = { videoUrl, igReelId: null, fbVideoId: null, telegram: null }
 
 try {
-  result.igReelId = await publishReel({ igUserId: IG_USER_ID, token: TOKEN, videoUrl, caption, coverUrl })
+  const trial = process.env.REEL_TRIAL === '1'
+  result.igReelId = await publishReel({ igUserId: IG_USER_ID, token: TOKEN, videoUrl, caption, coverUrl, trial })
+  if (trial) result.trial = true
   if (coverUrl) result.coverUrl = coverUrl
 } catch (err) {
   console.error(`instagram failed: ${String(err).slice(0, 160)}`)

@@ -65,13 +65,18 @@ async function waitForContainer(id, token, tries = 40) {
   throw new Error('reel container timed out')
 }
 
-export async function publishReel({ igUserId, token, videoUrl, caption, coverUrl }) {
+export async function publishReel({ igUserId, token, videoUrl, caption, coverUrl, trial = false }) {
   const body = {
     media_type: 'REELS',
     video_url: videoUrl,
     caption,
     share_to_feed: 'true',
     access_token: token,
+  }
+  // Trial reels go to non-followers only, which is how a small account finds
+  // an audience. Instagram graduates them automatically when they perform.
+  if (trial) {
+    body.trial_params = { graduation_strategy: process.env.REEL_TRIAL_GRADUATION || 'SS_PERFORMANCE' }
   }
   // A designed cover beats the default first frame in the profile grid.
   if (coverUrl) body.cover_url = coverUrl
