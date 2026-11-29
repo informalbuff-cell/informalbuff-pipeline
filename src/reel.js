@@ -76,7 +76,10 @@ export async function publishReel({ igUserId, token, videoUrl, caption, coverUrl
   // Trial reels go to non-followers only, which is how a small account finds
   // an audience. Instagram graduates them automatically when they perform.
   if (trial) {
-    body.trial_params = { graduation_strategy: process.env.REEL_TRIAL_GRADUATION || 'SS_PERFORMANCE' }
+    // The Graph API wants this param as a JSON-encoded string, not a form field.
+    body.trial_params = JSON.stringify({
+      graduation_strategy: process.env.REEL_TRIAL_GRADUATION || 'SS_PERFORMANCE',
+    })
   }
   // A designed cover beats the default first frame in the profile grid.
   if (coverUrl) body.cover_url = coverUrl
