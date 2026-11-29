@@ -52,10 +52,13 @@ jobs:
           HOUR=$(date -u +%H)
           # Writing is the expensive step, so it runs every four hours while the
           # sweep stays hourly. Keeps private-repo Action minutes under budget.
-          REM=$((10#$HOUR % 4))
-          if [ "$REM" != "0" ]; then echo "hour $HOUR — sweep only, no writing"; exit 0; fi
-          # Vercel Hobby kills a function at 60s, so each call writes at most two
-          # stories. Four calls per writing cycle keeps each well inside that.
+          # Edition hours write too: an edition that cannot write recaps.
+          case "$HOUR" in
+            00|04|07|08|12|15|16|20) ;;
+            *) echo "hour $HOUR — sweep only, no writing"; exit 0 ;;
+          esac
+          # The function is cut at roughly 75s, so each call writes one story.
+          # Several calls per cycle keep the output up without hitting the limit.
           # The writer can take two minutes when the model is slow, and a single
           # timeout must never fail the whole job — the push still has to run.
           # Edition hours push afterwards, so they write less and ship sooner.
