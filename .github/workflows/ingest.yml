@@ -3,8 +3,12 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.sl
 
 on:
   schedule:
-    # Hourly: sparse crons get dropped by GitHub's scheduler; hourly fires reliably.
+    # Hourly collection and bounded writing, plus four scheduled editions.
     - cron: '5 * * * *'
+    - cron: '30 0 * * *'
+    - cron: '0 7 * * *'
+    - cron: '30 12 * * *'
+    - cron: '30 15 * * *'
   workflow_dispatch:
     inputs:
       slot_recovery:
@@ -39,6 +43,7 @@ jobs:
       TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
       CLOUDINARY_CLOUD: ${{ secrets.CLOUDINARY_CLOUD || 'sq9i1aty' }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery != 'true' && 'true' || 'false' }}
+      SCHEDULE_CRON: ${{ github.event.schedule }}
       # Start with five one-story posts per edition while measuring Meta's
       # app-level request throttling. Raise only after clean observed slots.
       MAX_STORIES_PER_SLOT: '5'
@@ -48,10 +53,9 @@ jobs:
         with:
           node-version: '20'
 
-      # One job does both halves: sweep the feeds, then turn the best
-      # candidates into stories. Keeps private-repo Action minutes low.
+      # The hourly job sweeps feeds, then turns the best candidates into stories.
       - name: Sweep feeds
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
           code=$(curl -s --max-time 60 -o sweep.json -w "%{http_code}" \
             -H "x-ingest-key: $INGEST_API_KEY" \
@@ -60,40 +64,23 @@ jobs:
           test "$code" = "200"
 
       - name: Write stories
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
-          HOUR=$(date -u +%H)
-          # Writing is the expensive step, so it runs every four hours while the
-          # sweep stays hourly. Keeps private-repo Action minutes under budget.
-          # Edition hours write too: an edition that cannot write recaps.
-          case "$HOUR" in
-            00|04|07|08|12|15|16|20) ;;
-            *) echo "hour $HOUR — sweep only, no writing"; exit 0 ;;
-          esac
-          # The function is cut at roughly 75s, so each call writes one story.
-          # Several calls per cycle keep the output up without hitting the limit.
-          # The writer can take two minutes when the model is slow, and a single
-          # timeout must never fail the whole job — the push still has to run.
-          # Edition hours push afterwards, so they write less and ship sooner.
-          case "$HOUR" in
-            00|07|12|15) ROUNDS=3 ;;
-            *) ROUNDS=4 ;;
-          esac
-          for i in $(seq 1 $ROUNDS); do
-            code=$(curl -s --max-time 240 -o write.json -w "%{http_code}" \
+          # Three sequential one-story calls avoid the site's observed function
+          # timeout on multi-story batches. Quality gates can publish fewer.
+          for offset in 0 1 2; do
+            code=$(curl -s --max-time 180 -o write.json -w "%{http_code}" \
               -H "x-ingest-key: $INGEST_API_KEY" \
-              "$SITE_URL/api/cron/write?limit=1&perDesk=1") || code=000
-            head -c 400 write.json 2>/dev/null; echo
+              "$SITE_URL/api/cron/write?limit=1&perDesk=1&deskOffset=$offset") || code=000
+            head -c 700 write.json 2>/dev/null; echo
             if [ "$code" = "503" ]; then echo "writer not configured — nothing published"; break; fi
-            if [ "$code" != "200" ]; then echo "write call $i returned $code — continuing"; continue; fi
+            if [ "$code" != "200" ]; then echo "write call $((offset + 1)) returned $code — continuing"; fi
           done
 
-      # Scheduled workflows with sparse crons are unreliable on GitHub, so the
-      # pushes ride on this hourly job instead of their own schedule.
       # The owner does not want a review queue: publish anything that has a real
       # picture and a real body, leave the rest behind.
       - name: Auto-publish ready drafts
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
           curl -s --max-time 90 -X POST \
             -H "x-ingest-key: $INGEST_API_KEY" \
@@ -104,7 +91,7 @@ jobs:
       # One story per request: a batch of two can pass the function's time
       # limit and the connection drops with no result.
       - name: Upgrade three thin articles
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
           for i in 1 2 3; do
             curl -s --max-time 90 -X POST \
@@ -115,7 +102,7 @@ jobs:
       # Every article must carry a visual. Anything the writer left without a
       # photo gets one from the source, or the generated card as a last resort.
       - name: Ensure every article has an image
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
           curl -s --max-time 240 -X POST \
             -H "x-ingest-key: $INGEST_API_KEY" \
@@ -130,19 +117,15 @@ jobs:
         run: node src/push-dedicated.js "${{ github.event.inputs.edition }}"
 
       - name: Push editions
-        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true')
+        if: github.event_name == 'schedule' && (github.event.schedule == '30 0 * * *' || github.event.schedule == '0 7 * * *' || github.event.schedule == '30 12 * * *' || github.event.schedule == '30 15 * * *')
         run: |
-          HOUR=$(date -u +%H)
-          echo "UTC hour is $HOUR"
-          # GitHub's scheduler routinely fires this job 20-50 minutes late, so
-          # each edition gets a two-hour window instead of a single hour. Miss
-          # the slot by minutes and the edition still ships.
-          case "$HOUR" in
-            00|01) EDITION=morning ;;
-            07|08) EDITION=afternoon ;;
-            12|13) EDITION=evening ;;
-            15|16) EDITION=night ;;
-            *)  EDITION=; ;;
+          echo "Scheduled cron=$SCHEDULE_CRON"
+          case "$SCHEDULE_CRON" in
+            '30 0 * * *') EDITION=morning ;;
+            '0 7 * * *') EDITION=afternoon ;;
+            '30 12 * * *') EDITION=evening ;;
+            '30 15 * * *') EDITION=night ;;
+            *) EDITION= ;;
           esac
 
           if [ -z "$EDITION" ]; then
@@ -155,11 +138,9 @@ jobs:
           # The script checks all slide URLs first, then reserves a durable
           # per-story outbox receipt and publishes each network sequentially.
           node src/push-dedicated.js "$EDITION"
-      # GitHub drops the separate reel cron often enough that slots went
-      # missing. The reel now rides on this job, which already runs every hour
-      # and tolerates a late start.
+      # Reel render shares the matching social-slot run, never a separate job.
       - name: Publish reel for this edition
-        if: github.event_name == 'schedule'
+        if: (github.event_name == 'schedule' && (github.event.schedule == '30 0 * * *' || github.event.schedule == '0 7 * * *' || github.event.schedule == '30 12 * * *' || github.event.schedule == '30 15 * * *')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true')
         env:
           # Release-asset hosting needs the token; it is not exported by default.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -170,15 +151,7 @@ jobs:
           # look like one product.
           REEL_STYLE: 'split'
         run: |
-          HOUR=$(date -u +%H)
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            case "$HOUR" in
-              00|01|07|08|12|13|15|16) ;;
-              *) echo "not an edition window — no reel"; exit 0 ;;
-            esac
-          else
-            echo "slot-guard recovery — edition window check bypassed"
-          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then echo "slot-guard recovery — edition window check bypassed"; fi
           # No carousel published by this run means no edition, so no reel. This
           # is what duplicated reels on 27 Nov: the push skipped and the reel
           # still went out.

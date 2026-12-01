@@ -23,13 +23,15 @@ Local scripts default to **dry run**. The scheduled workflow explicitly runs liv
 
 | File | Purpose |
 | --- | --- |
-| `.github/workflows/ingest.yml` | Hourly scheduled feed sweep/writing/backfill; social edition windows (UTC 00/07/12/15 = 05:30/12:30/17:30/20:30 IST); manual dispatch is read-only dry-run |
+| `.github/workflows/ingest.yml` | Hourly feed sweep and bounded writing; exact social triggers at 06:00, 12:30, 18:00, 21:00 IST; manual dispatch is read-only dry-run |
 | `.github/workflows/reel.yml` | Manual dry-run/render workflow; scheduled reels use `ingest.yml` so the reel shares the edition bundle |
 | `.github/workflows/keepalive.yml` | Monthly no-op commit — GitHub disables scheduled workflows after 60 days of repository inactivity |
 
 ## Current edition behavior
 
 `src/push-dedicated.js` selects up to five distinct, unpublished stories per edition (a conservative starting pilot), then requests five code-built slides per story from the published article. The production website's `/api/story-slide` endpoint renders 1080×1350 JPEG slides from the published article content and image. Every slide in the batch is preflighted with bounded concurrency before sending anything. Instagram, Facebook and Telegram posts are sent sequentially, with a per-story/per-platform durable receipt in Neon via `/api/admin/social-publication`. Definite platform failures can be retried after a delay; uncertain outcomes are held for reconciliation rather than blindly reposted. Stories are never sourced from an RSS snippet alone—the website article is the source for the slide content.
+
+The website writer runs up to three sequential one-story attempts each hour (up to 72/day before quality gates and feed supply), avoiding the site's observed timeout on multi-story requests. This is a throughput pilot, not a promise of 1,000–2,000 verified articles/day. Four social windows allow at most 20 carousels plus four reels/day if every slot has five fresh stories and Meta accepts them; they are not auto-filled with repeats.
 
 Instagram's quota endpoint is checked before a batch. The worker uses a conservative rolling budget of 40 API-published items total (carousels + reels) and reserves one item for the current edition reel. The documented 50-vs-100 limits conflict, and the account can also hit separate app-level request throttling, so the first live configuration is capped at five carousels plus one reel per edition window, subject to remaining quota and fresh stories. This is a guarded target—not a promise Meta will accept 40; a lower platform/app throttle stops Instagram publishing for that slot. Increase only after clean live measurements. Facebook has no dependable universal posts/day number; its API applies dynamic limits. Telegram failures are isolated per destination. The old mixed-edition script remains for reference/manual maintenance, but `ingest.yml` now calls the dedicated publisher.
 
