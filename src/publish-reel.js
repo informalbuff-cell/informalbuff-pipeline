@@ -7,6 +7,7 @@ import { postVideoToFacebookPage, publishReel, sendVideoToTelegram, uploadVideoT
 import { r2Configured, uploadToR2 } from './r2.js'
 import { releaseHostingConfigured, uploadReelToGitHub } from './gh-release.js'
 import { humanize } from './ig-copy.js'
+import { undeliveredClaimedPlatforms } from './delivery-errors.js'
 
 const SITE = process.env.SITE_URL || 'https://informalbuff.vercel.app'
 
@@ -195,8 +196,15 @@ if (claims.telegram) {
   }
 }
 
-// A green run that posted nothing is worse than a red one: the slot looks
-// delivered when it is not. Non-zero exit makes GitHub show the miss.
-if (claims.instagram && !result.igReelId) process.exitCode = 1
+// Claimed destinations must all complete; a green run must not hide a partial reel delivery.
+const failedDestinations = undeliveredClaimedPlatforms(claims, {
+  instagram: result.igReelId,
+  facebook: result.fbVideoId,
+  telegram: result.telegram?.messageId,
+})
+if (failedDestinations.length) {
+  console.error(`reel delivery failed: ${failedDestinations.join(', ')}`)
+  process.exitCode = 1
+}
 
 console.log(JSON.stringify(result))
