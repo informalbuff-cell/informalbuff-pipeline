@@ -13,7 +13,9 @@ const SITE = process.env.SITE_URL || 'https://informalbuff.vercel.app'
 const OUT = process.env.REEL_OUT || 'reel/out/reel.mp4'
 const IG_USER_ID = process.env.IG_USER_ID
 const TOKEN = process.env.META_PAGE_TOKEN
-const DRY_RUN = process.env.DRY_RUN === 'true'
+const DRY_RUN = process.env.DRY_RUN !== 'false'
+const INGEST_KEY = process.env.INGEST_API_KEY
+const IG_DAILY_BUDGET = 40 // Keep carousel + reel API-published items below the chosen 40-item target.
 
 if (!existsSync(OUT)) {
   console.log(`no reel at ${OUT} — nothing to publish`)
@@ -47,6 +49,13 @@ Full briefs, sources and context → informalbuff.vercel.app
 
 #news #india #tech #business #worldnews #informalbuff`)
 
+let edition = partOfDay
+try {
+  if (existsSync('edition-published.json')) edition = JSON.parse(readFileSync('edition-published.json', 'utf8')).edition || edition
+} catch {}
+const istDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+const reelSlug = `reel-${edition}-${istDate}`
+
 // Cover: the front-page card for this edition, built from the post's own slugs.
 let coverUrl = process.env.REEL_COVER_URL || null
 if (!coverUrl) {
@@ -63,30 +72,67 @@ if (DRY_RUN) {
   process.exit(0)
 }
 
-/**
- * Delayed runs are routine on GitHub. If Instagram posted within the last 20
- * minutes, this reel would duplicate the edition that just shipped, so skip.
- */
-async function recentlyPosted(token, igUserId, minutes = 180) {
-  try {
-    const res = await fetch(
-      `https://graph.facebook.com/v21.0/${igUserId}/media?fields=timestamp,media_type&limit=1&access_token=${token}`,
-    )
-    const json = await res.json()
-    const last = json?.data?.[0]
-    if (!last?.timestamp) return false
-    // Only a recent REEL blocks another reel. A carousel posted a minute ago is
-    // the very thing this reel belongs to.
-    if (last.media_type !== 'VIDEO') return false
-    const age = (Date.now() - new Date(last.timestamp).getTime()) / 60000
-    return age < minutes
-  } catch {
-    return false
-  }
+if (!INGEST_KEY) throw new Error('INGEST_API_KEY missing; refusing untracked reel publication')
+
+async function outbox(action, platform, extra = {}) {
+  const res = await fetch(`${SITE}/api/admin/social-publication`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-ingest-key': INGEST_KEY },
+    body: JSON.stringify({ action, slug: reelSlug, platform, format: 'reel', ...extra }),
+  })
+  const data = await res.json()
+  if (!res.ok || !data.ok) throw new Error(`reel outbox ${action}/${platform}: ${data.error || res.status}`)
+  return data
 }
 
-if (await recentlyPosted(TOKEN, IG_USER_ID)) {
-  console.log('instagram posted within 20 minutes — skipping this reel to avoid a duplicate')
+async function claim(platform) {
+  const result = await outbox('reserve', platform)
+  if (result.reserved) return true
+  console.log(`${platform}: skipping; outbox state=${result.current?.status || 'unknown'}`)
+  return false
+}
+
+async function complete(platform, id) {
+  await outbox('complete', platform, { remoteId: String(id) })
+}
+
+async function markFailure(platform, error, uncertain = true) {
+  // A network/process error may follow a successful remote publish. Mark it
+  // unknown, not retryable, so an automatic rerun cannot create a duplicate.
+  await outbox('fail', platform, { uncertain, error: String(error).slice(0, 450) })
+    .catch((err) => console.error(`could not record ${platform} uncertainty: ${err.message}`))
+}
+
+async function quotaUsage() {
+  const res = await fetch(`https://graph.facebook.com/v21.0/${IG_USER_ID}/content_publishing_limit?fields=quota_usage,quota_total&access_token=${encodeURIComponent(TOKEN)}`)
+  const data = await res.json()
+  const usage = Number(data?.data?.[0]?.quota_usage)
+  if (!res.ok || data.error || !Number.isFinite(usage)) throw new Error('Instagram publishing quota could not be verified')
+  return usage
+}
+
+const configured = { instagram: Boolean(TOKEN && IG_USER_ID), facebook: Boolean(TOKEN && process.env.META_PAGE_ID), telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHANNEL) }
+const claims = {}
+for (const [platform, enabled] of Object.entries(configured)) {
+  if (!enabled) continue
+  if (platform === 'instagram') {
+    try {
+      const usage = await quotaUsage()
+      console.log(`Instagram quota usage before reel: ${usage}/${IG_DAILY_BUDGET} conservative budget`)
+      if (usage >= IG_DAILY_BUDGET) {
+        console.log('Instagram reel skipped: conservative daily publishing budget reached')
+        continue
+      }
+    } catch (error) {
+      console.error(`Instagram reel fail-closed: ${error.message}`)
+      continue
+    }
+  }
+  claims[platform] = await claim(platform)
+}
+
+if (!Object.values(claims).some(Boolean)) {
+  console.log('no unclaimed destinations for this reel; nothing to publish')
   process.exit(0)
 }
 
@@ -98,55 +144,59 @@ const key = `reels/${stamp}-${Date.now()}.mp4`
 // Free hosts first: GitHub release assets need no card and carry no egress
 // bill, R2 is next, Cloudinary is the last resort because video eats credits.
 let videoUrl
-if (releaseHostingConfigured()) {
-  videoUrl = await uploadReelToGitHub(OUT, `reel-${stamp}-${Date.now()}.mp4`)
-  console.log('hosted on github release', videoUrl)
-} else if (r2Configured()) {
-  videoUrl = await uploadToR2(OUT, key)
-  console.log('hosted on r2', videoUrl)
-} else {
-  videoUrl = await uploadVideoToCloudinary(OUT)
-  console.log('hosted on cloudinary', videoUrl)
+try {
+  if (releaseHostingConfigured()) {
+    videoUrl = await uploadReelToGitHub(OUT, `reel-${stamp}-${Date.now()}.mp4`)
+    console.log('hosted on github release', videoUrl)
+  } else if (r2Configured()) {
+    videoUrl = await uploadToR2(OUT, key)
+    console.log('hosted on r2', videoUrl)
+  } else {
+    videoUrl = await uploadVideoToCloudinary(OUT)
+    console.log('hosted on cloudinary', videoUrl)
+  }
+} catch (error) {
+  for (const [platform, claimed] of Object.entries(claims)) if (claimed) await markFailure(platform, error, false)
+  throw error
 }
 
 // Each network is isolated: a Facebook or Telegram failure must not cost us
 // the Instagram reel, and vice versa.
 const result = { videoUrl, igReelId: null, fbVideoId: null, telegram: null }
 
-try {
-  const trial = process.env.REEL_TRIAL === '1'
-  result.igReelId = await publishReel({ igUserId: IG_USER_ID, token: TOKEN, videoUrl, caption, coverUrl, trial })
-  if (trial) result.trial = true
-  if (coverUrl) result.coverUrl = coverUrl
-} catch (err) {
-  console.error(`instagram failed: ${String(err).slice(0, 160)}`)
+if (claims.instagram) {
+  try {
+    result.igReelId = await publishReel({ igUserId: IG_USER_ID, token: TOKEN, videoUrl, caption, coverUrl, trial: false })
+    await complete('instagram', result.igReelId)
+    if (coverUrl) result.coverUrl = coverUrl
+  } catch (err) {
+    console.error(`instagram failed: ${String(err).slice(0, 160)}`)
+    await markFailure('instagram', err)
+  }
 }
 
-try {
-  result.fbVideoId = await postVideoToFacebookPage({
-    pageId: process.env.META_PAGE_ID,
-    token: TOKEN,
-    videoUrl,
-    description: caption,
-  })
-} catch (err) {
-  console.error(`facebook failed: ${String(err).slice(0, 160)}`)
+if (claims.facebook) {
+  try {
+    result.fbVideoId = await postVideoToFacebookPage({ pageId: process.env.META_PAGE_ID, token: TOKEN, videoUrl, description: caption })
+    await complete('facebook', result.fbVideoId)
+  } catch (err) {
+    console.error(`facebook failed: ${String(err).slice(0, 160)}`)
+    await markFailure('facebook', err)
+  }
 }
 
-try {
-  result.telegram = await sendVideoToTelegram({
-    token: process.env.TELEGRAM_BOT_TOKEN,
-    chatId: process.env.TELEGRAM_CHANNEL,
-    videoUrl,
-    file: OUT,
-    caption: `The three stories worth your ${partOfDay} — in 30 seconds.`,
-  })
-} catch (err) {
-  console.error(`telegram failed: ${String(err).slice(0, 160)}`)
+if (claims.telegram) {
+  try {
+    result.telegram = await sendVideoToTelegram({ token: process.env.TELEGRAM_BOT_TOKEN, chatId: process.env.TELEGRAM_CHANNEL, videoUrl, file: OUT, caption: `The ${countWord} stories worth your ${partOfDay} — in 30 seconds.` })
+    await complete('telegram', result.telegram.messageId)
+  } catch (err) {
+    console.error(`telegram failed: ${String(err).slice(0, 160)}`)
+    await markFailure('telegram', err)
+  }
 }
 
 // A green run that posted nothing is worse than a red one: the slot looks
 // delivered when it is not. Non-zero exit makes GitHub show the miss.
-if (!result.igReelId) process.exitCode = 1
+if (claims.instagram && !result.igReelId) process.exitCode = 1
 
 console.log(JSON.stringify(result))

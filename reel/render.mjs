@@ -146,8 +146,7 @@ mkdirSync('public/posters', { recursive: true })
 // REEL_STYLE=split uses the photographic split card as the frame instead of the
 // editorial poster, so the reel looks like the carousel people just scrolled.
 const STYLE = process.env.REEL_STYLE || 'poster'
-const stories = []
-for (const [i, s] of rows.entries()) {
+const posterJobs = rows.map(async (s, i) => {
   const src =
     STYLE === 'split'
       ? s.cards?.split ? `${s.cards.split}&format=story` : `${SITE}/api/split?slug=${encodeURIComponent(s.slug)}&format=story`
@@ -156,36 +155,35 @@ for (const [i, s] of rows.entries()) {
   const img = await fetch(src)
   if (!img.ok) throw new Error(`poster ${i}: ${img.status}`)
   writeFileSync(file, Buffer.from(await img.arrayBuffer()))
-  stories.push({
+  return {
     title: s.title,
     line:
       whyLine(s.content || '') ||
       (s.excerpt || '').replace(/^\s*Quick answer:\s*/i, '').slice(0, 120),
     image: `posters/story-${i}.png`,
     wash: WASH[i % WASH.length],
-  })
-}
+  }
+})
+const heroJob = (async () => {
+  const heroSrc = rows[0]?.photo
+  if (!heroSrc) return null
+  try {
+    const r = await fetch(heroSrc)
+    if (!r.ok) return null
+    writeFileSync('public/posters/hero.jpg', Buffer.from(await r.arrayBuffer()))
+    return 'posters/hero.jpg'
+  } catch (err) {
+    console.log(`hero photo failed: ${err.message}`)
+    return null
+  }
+})()
+const [stories, heroImage] = await Promise.all([Promise.all(posterJobs), heroJob])
 
 // The publisher needs the lead slug to render the cover thumbnail. out/ is
 // absent on a fresh CI checkout, and writeFileSync will not create it.
 mkdirSync('out', { recursive: true })
 writeFileSync('out/cover-slug.txt', String(rows[0]?.slug || ''))
 writeFileSync('out/cover-slugs.txt', rows.slice(0, 3).map((r) => r.slug).join(','))
-
-// Hook frame wants the raw photo, not the card that already carries text.
-let heroImage = null
-const heroSrc = rows[0]?.photo
-if (heroSrc) {
-  try {
-    const r = await fetch(heroSrc)
-    if (r.ok) {
-      writeFileSync('public/posters/hero.jpg', Buffer.from(await r.arrayBuffer()))
-      heroImage = 'posters/hero.jpg'
-    }
-  } catch (err) {
-    console.log(`hero photo failed: ${err.message}`)
-  }
-}
 
 const props = {
   hook: toHook(rows),

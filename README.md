@@ -1,8 +1,8 @@
 # InformalBuff pipeline
 
-Automated publishing for [informalbuff.vercel.app](https://informalbuff.vercel.app): one article in, platform-shaped posts out — Telegram, X, and (once keys exist) Facebook, Instagram, YouTube Shorts.
+Automated news publishing for [informalbuff.vercel.app](https://informalbuff.vercel.app). The public website and article database stay in the cloud; scheduled collection, article writing and the social worker run through GitHub Actions. This pipeline uses its existing Remotion renderer—no Postiz or OpenMontage.
 
-Runs entirely on GitHub Actions. Nothing executes on a local machine, nothing is stored on disk beyond the repo itself.
+The scheduled production workflow runs on GitHub Actions; the Mac migration is not installed. The public site and article data remain on Vercel/Neon, with article images on Cloudinary.
 
 ## How it works
 
@@ -17,14 +17,23 @@ RSS / editorial queue
         └── platforms/*  → one module per network, each guarded by its own secrets
 ```
 
-Default mode is **dry run**: it prints exactly what it would post and exits. Set `DRY_RUN=false` in the workflow to publish for real.
+Local scripts default to **dry run**. The scheduled workflow explicitly runs live at the four edition windows; manual GitHub Actions dispatches are always dry-run. Never run a manual live push to test the networks.
 
 ## Workflows
 
 | File | Purpose |
 | --- | --- |
-| `.github/workflows/publish.yml` | Every 30 minutes: pick the newest unpublished article, build the pack, post to enabled platforms |
+| `.github/workflows/ingest.yml` | Hourly scheduled feed sweep/writing/backfill; social edition windows (UTC 00/07/12/15 = 05:30/12:30/17:30/20:30 IST); manual dispatch is read-only dry-run |
+| `.github/workflows/reel.yml` | Manual dry-run/render workflow; scheduled reels use `ingest.yml` so the reel shares the edition bundle |
 | `.github/workflows/keepalive.yml` | Monthly no-op commit — GitHub disables scheduled workflows after 60 days of repository inactivity |
+
+## Current edition behavior
+
+`src/push-dedicated.js` selects up to five distinct, unpublished stories per edition (a conservative starting pilot), then requests five code-built slides per story from the published article. The production website's `/api/story-slide` endpoint renders 1080×1350 JPEG slides from the published article content and image. Every slide in the batch is preflighted with bounded concurrency before sending anything. Instagram, Facebook and Telegram posts are sent sequentially, with a per-story/per-platform durable receipt in Neon via `/api/admin/social-publication`. Definite platform failures can be retried after a delay; uncertain outcomes are held for reconciliation rather than blindly reposted. Stories are never sourced from an RSS snippet alone—the website article is the source for the slide content.
+
+Instagram's quota endpoint is checked before a batch. The worker uses a conservative rolling budget of 40 API-published items total (carousels + reels) and reserves one item for the current edition reel. The documented 50-vs-100 limits conflict, and the account can also hit separate app-level request throttling, so the first live configuration is capped at five carousels plus one reel per edition window, subject to remaining quota and fresh stories. This is a guarded target—not a promise Meta will accept 40; a lower platform/app throttle stops Instagram publishing for that slot. Increase only after clean live measurements. Facebook has no dependable universal posts/day number; its API applies dynamic limits. Telegram failures are isolated per destination. The old mixed-edition script remains for reference/manual maintenance, but `ingest.yml` now calls the dedicated publisher.
+
+`reel/render.mjs` consumes the same edition's stories, downloads the story cards and lead photo concurrently, then renders the video with Remotion at concurrency 2. Reel publication checks the same Instagram rolling budget and records separate receipts for Instagram, Facebook and Telegram. Local reel files and social-render images are temporary and can be pruned after a short retention window; article images and article content remain in their cloud stores.
 
 ## Secrets
 

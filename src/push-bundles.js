@@ -47,6 +47,18 @@ function jpegUrl(posterUrl) {
   return posterUrl.includes('?') ? `${posterUrl}&ext=jpg` : `${posterUrl}?ext=jpg`
 }
 
+/** Warm/check all edition cards together before sending any network post. */
+async function preflightImages(images) {
+  await Promise.all(images.map(async (image, i) => {
+    const res = await fetch(jpegUrl(image))
+    const contentType = res.headers.get('content-type') || ''
+    await res.body?.cancel()
+    if (!res.ok || !contentType.startsWith('image/')) {
+      throw new Error(`card ${i + 1} unavailable (${res.status}, ${contentType || 'no content-type'})`)
+    }
+  }))
+}
+
 async function graph(path, params, method = 'POST') {
   const body = new URLSearchParams({ ...params, access_token: meta.pageToken })
   const url = method === 'GET' ? `${GRAPH}/${path}?${body}` : `${GRAPH}/${path}`
@@ -439,6 +451,10 @@ async function pushMixed() {
   // Four slides: six images means twelve API calls and that is what trips Meta.
   const images = stories.map((s) => s.cards.poster).slice(0, 4)
   const slugs = stories.map((s) => s.slug)
+
+  // Render/check the small bounded image set in parallel. If one card is
+  // broken, fail before partially publishing this edition to any destination.
+  await preflightImages(images)
 
   let tg = null
   try {

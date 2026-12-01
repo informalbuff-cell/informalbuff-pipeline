@@ -5,11 +5,8 @@ on:
     # Hourly: sparse crons get dropped by GitHub's scheduler; hourly fires reliably.
     - cron: '5 * * * *'
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: 'Render and validate without publishing'
-        type: boolean
-        default: false
+    # Manual runs are always dry-run; only the scheduled edition windows may
+    # publish to live accounts.
 
 concurrency:
   group: ingest
@@ -30,7 +27,10 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
       CLOUDINARY_CLOUD: ${{ secrets.CLOUDINARY_CLOUD || 'sq9i1aty' }}
-      DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+      # Start with five one-story posts per edition while measuring Meta's
+      # app-level request throttling. Raise only after clean observed slots.
+      MAX_STORIES_PER_SLOT: '5'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,6 +40,7 @@ jobs:
       # One job does both halves: sweep the feeds, then turn the best
       # candidates into stories. Keeps private-repo Action minutes low.
       - name: Sweep feeds
+        if: github.event_name == 'schedule'
         run: |
           code=$(curl -s --max-time 60 -o sweep.json -w "%{http_code}" \
             -H "x-ingest-key: $INGEST_API_KEY" \
@@ -48,6 +49,7 @@ jobs:
           test "$code" = "200"
 
       - name: Write stories
+        if: github.event_name == 'schedule'
         run: |
           HOUR=$(date -u +%H)
           # Writing is the expensive step, so it runs every four hours while the
@@ -80,6 +82,7 @@ jobs:
       # The owner does not want a review queue: publish anything that has a real
       # picture and a real body, leave the rest behind.
       - name: Auto-publish ready drafts
+        if: github.event_name == 'schedule'
         run: |
           curl -s --max-time 90 -X POST \
             -H "x-ingest-key: $INGEST_API_KEY" \
@@ -90,6 +93,7 @@ jobs:
       # One story per request: a batch of two can pass the function's time
       # limit and the connection drops with no result.
       - name: Upgrade three thin articles
+        if: github.event_name == 'schedule'
         run: |
           for i in 1 2 3; do
             curl -s --max-time 90 -X POST \
@@ -100,12 +104,18 @@ jobs:
       # Every article must carry a visual. Anything the writer left without a
       # photo gets one from the source, or the generated card as a last resort.
       - name: Ensure every article has an image
+        if: github.event_name == 'schedule'
         run: |
           curl -s --max-time 240 -X POST \
             -H "x-ingest-key: $INGEST_API_KEY" \
             "$SITE_URL/api/admin/backfill-images" | head -c 400; echo
 
+      - name: Push editions (manual dry-run)
+        if: github.event_name == 'workflow_dispatch'
+        run: node src/push-dedicated.js manual-dry-run
+
       - name: Push editions
+        if: github.event_name == 'schedule'
         run: |
           HOUR=$(date -u +%H)
           echo "UTC hour is $HOUR"
@@ -113,14 +123,10 @@ jobs:
           # each edition gets a two-hour window instead of a single hour. Miss
           # the slot by minutes and the edition still ships.
           case "$HOUR" in
-            00) EDITION=morning;   ALLOW_RECAP=1 ;;
-            01) SECOND_HOUR=1; EDITION=morning;   ALLOW_RECAP=0 ;;
-            07) EDITION=afternoon; ALLOW_RECAP=1 ;;
-            08) EDITION=afternoon; ALLOW_RECAP=0; SECOND_HOUR=1 ;;
-            12) EDITION=evening;   ALLOW_RECAP=1 ;;
-            13) SECOND_HOUR=1; EDITION=evening;   ALLOW_RECAP=0 ;;
-            15) EDITION=night;     ALLOW_RECAP=1 ;;
-            16) SECOND_HOUR=1; EDITION=night;     ALLOW_RECAP=0 ;;
+            00|01) EDITION=morning ;;
+            07|08) EDITION=afternoon ;;
+            12|13) EDITION=evening ;;
+            15|16) EDITION=night ;;
             *)  EDITION=; ;;
           esac
 
@@ -129,16 +135,16 @@ jobs:
             exit 0
           fi
 
-          echo "edition=$EDITION recap=$ALLOW_RECAP"
-          # The delayed second hour must never post a recap: the first hour
-          # already shipped the fresh stories and a recap would duplicate them.
-          export ALLOW_RECAP
-          export SECOND_HOUR
-          node src/push-bundles.js "$EDITION"
+          echo "edition=$EDITION max_stories=$MAX_STORIES_PER_SLOT"
+          # One dedicated five-slide carousel per distinct published story.
+          # The script checks all slide URLs first, then reserves a durable
+          # per-story outbox receipt and publishes each network sequentially.
+          node src/push-dedicated.js "$EDITION"
       # GitHub drops the separate reel cron often enough that slots went
       # missing. The reel now rides on this job, which already runs every hour
       # and tolerates a late start.
       - name: Publish reel for this edition
+        if: github.event_name == 'schedule'
         env:
           # Release-asset hosting needs the token; it is not exported by default.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -178,10 +184,7 @@ jobs:
           # export REEL_TRIAL=1
           export REEL_COVER_SLUGS=$(cat reel/out/cover-slugs.txt 2>/dev/null || true)
           export REEL_COVER_SLUG=$(cat reel/out/cover-slug.txt 2>/dev/null || true)
-          # One retry covers a throttle that clears in seconds; past that the run
-          # goes red so the slot is visibly missed instead of silently lost.
-          if ! node src/publish-reel.js; then
-            echo "reel publish failed — retrying once"
-            sleep 30
-            node src/publish-reel.js || { echo "::error::reel did not publish"; exit 1; }
-          fi
+          # The durable per-platform outbox prevents retrying an uncertain
+          # remote publish blindly. The script applies the conservative Meta
+          # quota guard and records receipts before this workflow can rerun.
+          node src/publish-reel.js
