@@ -66,9 +66,9 @@ jobs:
       - name: Write stories
         if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
-          # Three sequential one-story calls avoid the site's observed function
+          # Six sequential one-story calls avoid the site's observed function
           # timeout on multi-story batches. Quality gates can publish fewer.
-          for offset in 0 1 2; do
+          for offset in 0 1 2 3 4 5; do
             code=$(curl -s --max-time 180 -o write.json -w "%{http_code}" \
               -H "x-ingest-key: $INGEST_API_KEY" \
               "$SITE_URL/api/cron/write?limit=1&perDesk=1&deskOffset=$offset") || code=000
