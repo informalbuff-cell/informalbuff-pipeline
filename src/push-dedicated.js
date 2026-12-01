@@ -2,6 +2,7 @@
 /** One verified article per social post; asset preparation is parallel, network publishes are serialized. */
 import { writeFileSync } from 'node:fs'
 import { SITE, INGEST_KEY, meta, telegram } from './config.js'
+import { deliveryErrors } from './delivery-errors.js'
 
 const GRAPH = 'https://graph.facebook.com/v21.0'
 const DRY_RUN = process.env.DRY_RUN !== 'false'
@@ -256,6 +257,15 @@ async function main() {
     writeFileSync('edition-published.json', JSON.stringify({ at: new Date().toISOString(), edition, count: stories.length }))
   }
   log(JSON.stringify({ edition, instagramUsageBefore: usage, conservativeDailyCap: IG_DAILY_BUDGET, carouselSlotCount: room, results: outcomes }))
+  const errors = deliveryErrors(outcomes, {
+    instagram: meta.igEnabled,
+    facebook: meta.enabled,
+    telegram: telegram.enabled,
+  })
+  if (errors.length) {
+    console.error(`platform deliveries failed: ${errors.map((x) => `${x.platform}/${x.slug}`).join(', ')}`)
+    process.exitCode = 1
+  }
 }
 
 main().catch((error) => { console.error(`dedicated push failed: ${error.message}`); process.exitCode = 1 })
