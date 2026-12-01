@@ -99,8 +99,7 @@ jobs:
               "$SITE_URL/api/admin/rewrite?batch=1" | head -c 300; echo
           done
 
-      # Every article must carry a visual. Anything the writer left without a
-      # photo gets one from the source, or the generated card as a last resort.
+      # Repair missing or non-static photo assets from a relevant source or licensed image.
       - name: Ensure every article has an image
         if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
