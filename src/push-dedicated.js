@@ -3,6 +3,7 @@
 import { writeFileSync } from 'node:fs'
 import { SITE, INGEST_KEY, meta, telegram } from './config.js'
 import { deliveryErrors } from './delivery-errors.js'
+import { telegramPhotoAlbum } from './telegram-album.js'
 
 const GRAPH = 'https://graph.facebook.com/v21.0'
 const DRY_RUN = process.env.DRY_RUN !== 'false'
@@ -126,10 +127,25 @@ async function telegramAlbum(story, images, caption) {
   const slots = await claim(story, 'telegram')
   if (!slots.claimed) return { ok: slots.status === 'published', skipped: slots.status }
   try {
-    const media = images.map((image, i) => ({ type: 'photo', media: jpg(image), ...(i === 0 ? { caption: caption.slice(0, 950), parse_mode: 'HTML' } : {}) }))
+    const photos = await Promise.all(images.map(async (image, index) => {
+      const response = await fetch(jpg(image), { signal: AbortSignal.timeout(20_000) })
+      const contentType = (response.headers.get('content-type') || '').split(';', 1)[0]
+      if (!response.ok || contentType !== 'image/jpeg') {
+        await response.body?.cancel()
+        throw new PlatformError(`telegram slide ${index + 1} download failed (${response.status}, ${contentType || 'no content-type'})`)
+      }
+      const bytes = Buffer.from(await response.arrayBuffer())
+      if (bytes.length > 10 * 1024 * 1024) throw new PlatformError(`telegram slide ${index + 1} exceeds 10 MB upload limit`)
+      return bytes
+    }))
+    const form = new FormData()
+    form.set('chat_id', String(telegram.channel))
+    form.set('media', JSON.stringify(telegramPhotoAlbum(photos, caption.slice(0, 950))))
+    photos.forEach((photo, index) => {
+      form.set(`photo${index}`, new Blob([photo], { type: 'image/jpeg' }), `slide-${index + 1}.jpg`)
+    })
     const res = await fetch(`https://api.telegram.org/bot${telegram.token}/sendMediaGroup`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: telegram.channel, media }),
+      method: 'POST', body: form,
     })
     const data = await res.json()
     if (!data.ok) throw new PlatformError(`telegram: ${data.description || res.status}`)
