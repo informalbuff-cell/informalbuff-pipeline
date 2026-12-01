@@ -1,0 +1,22 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const workflow = readFileSync(new URL('../.github/workflows/ingest.yml', import.meta.url), 'utf8')
+const guard = readFileSync(new URL('../scripts/slot-guard.sh', import.meta.url), 'utf8')
+
+test('scheduled publishing and missed-slot guard use the four agreed IST windows', () => {
+  const slots = [
+    ["0 0 * * *", '05:30 morning'],
+    ["0 7 * * *", '12:30 afternoon'],
+    ["0 12 * * *", '17:30 evening'],
+    ["0 15 * * *", '20:30 night'],
+  ]
+
+  for (const [cron, guardSlot] of slots) {
+    assert.ok(workflow.includes(`- cron: '${cron}'`), `workflow schedules ${cron}`)
+    assert.ok(workflow.includes(`'${cron}') EDITION=`), `workflow maps ${cron} to an edition`)
+    assert.ok(workflow.includes(`github.event.schedule == '${cron}'`), `workflow gates publishing on ${cron}`)
+    assert.ok(guard.includes(`"${guardSlot}"`), `slot guard checks ${guardSlot}`)
+  }
+})

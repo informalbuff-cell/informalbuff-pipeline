@@ -23,7 +23,7 @@ Local scripts default to **dry run**. The scheduled workflow explicitly runs liv
 
 | File | Purpose |
 | --- | --- |
-| `.github/workflows/ingest.yml` | Hourly feed sweep and bounded writing; exact social triggers at 06:00, 12:30, 18:00, 21:00 IST; manual dispatch is read-only dry-run |
+| `.github/workflows/ingest.yml` | Hourly feed sweep and bounded writing; exact social triggers at 05:30, 12:30, 17:30, 20:30 IST; manual dispatch is read-only dry-run |
 | `.github/workflows/reel.yml` | Manual dry-run/render workflow; scheduled reels use `ingest.yml` so the reel shares the edition bundle |
 | `.github/workflows/keepalive.yml` | Monthly no-op commit — GitHub disables scheduled workflows after 60 days of repository inactivity |
 

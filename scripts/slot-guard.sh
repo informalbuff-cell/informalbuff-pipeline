@@ -25,7 +25,7 @@ GH_TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>
 SLOT=""
 SLOT_AGE=0
 NOW_EPOCH=$(date +%s)
-for spec in "06:00 morning" "12:30 afternoon" "18:00 evening" "21:00 night"; do
+for spec in "05:30 morning" "12:30 afternoon" "17:30 evening" "20:30 night"; do
   set -- $spec
   HHMM="$1"; NAME="$2"
   SLOT_EPOCH=$(TZ=Asia/Kolkata date -j -f "%Y-%m-%d %H:%M" "$(TZ=Asia/Kolkata date +%Y-%m-%d) $HHMM" +%s 2>/dev/null)
