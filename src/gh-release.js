@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 
 const API = 'https://api.github.com'
+const REEL_RETENTION_MS = 3 * 24 * 60 * 60 * 1000
 
 function token() {
   return process.env.GH_TOKEN || process.env.GITHUB_TOKEN || ''
@@ -61,6 +62,23 @@ async function ensureRelease(repo, tag) {
   }
 }
 
+export async function pruneExpiredAssets(repo, release, now = Date.now()) {
+  const cutoff = now - REEL_RETENTION_MS
+  let removed = 0
+  for (let page = 1; ; page += 1) {
+    const assets = await gh(`/repos/${repo}/releases/${release.id}/assets?per_page=100&page=${page}`)
+    for (const asset of assets) {
+      const createdAt = Date.parse(asset.created_at)
+      if (Number.isFinite(createdAt) && createdAt < cutoff) {
+        await gh(`/repos/${repo}/releases/assets/${asset.id}`, { method: 'DELETE' })
+        removed += 1
+      }
+    }
+    if (assets.length < 100) break
+  }
+  console.log(`removed ${removed} reel asset(s) older than 3 days`)
+}
+
 export async function uploadReelToGitHub(file, filename) {
   const repo = process.env.GITHUB_REPOSITORY || process.env.REPO
   const tag = 'reels'
@@ -84,5 +102,6 @@ export async function uploadReelToGitHub(file, filename) {
   if (!res.ok || !json.browser_download_url) {
     throw new Error(`upload ${res.status}: ${JSON.stringify(json).slice(0, 160)}`)
   }
+  await pruneExpiredAssets(repo, release)
   return json.browser_download_url
 }
