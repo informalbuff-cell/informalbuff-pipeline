@@ -1,12 +1,23 @@
 name: ingest
+run-name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true' && format('slot-recovery-{0}', github.event.inputs.edition) || 'ingest' }}
 
 on:
   schedule:
     # Hourly: sparse crons get dropped by GitHub's scheduler; hourly fires reliably.
     - cron: '5 * * * *'
   workflow_dispatch:
-    # Manual runs are always dry-run; only the scheduled edition windows may
-    # publish to live accounts.
+    inputs:
+      slot_recovery:
+        description: 'Only the slot-guard may enable a live recovery run'
+        type: boolean
+        required: false
+        default: false
+      edition:
+        description: 'Missed edition selected by the slot-guard'
+        type: choice
+        options: [morning, afternoon, evening, night]
+        required: false
+        default: morning
 
 concurrency:
   group: ingest
@@ -27,7 +38,7 @@ jobs:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
       CLOUDINARY_CLOUD: ${{ secrets.CLOUDINARY_CLOUD || 'sq9i1aty' }}
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && 'true' || 'false' }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery != 'true' && 'true' || 'false' }}
       # Start with five one-story posts per edition while measuring Meta's
       # app-level request throttling. Raise only after clean observed slots.
       MAX_STORIES_PER_SLOT: '5'
@@ -111,11 +122,15 @@ jobs:
             "$SITE_URL/api/admin/backfill-images" | head -c 400; echo
 
       - name: Push editions (manual dry-run)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery != 'true'
         run: node src/push-dedicated.js manual-dry-run
 
+      - name: Push recovered edition
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true'
+        run: node src/push-dedicated.js "${{ github.event.inputs.edition }}"
+
       - name: Push editions
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true')
         run: |
           HOUR=$(date -u +%H)
           echo "UTC hour is $HOUR"
@@ -156,10 +171,14 @@ jobs:
           REEL_STYLE: 'split'
         run: |
           HOUR=$(date -u +%H)
-          case "$HOUR" in
-            00|01|07|08|12|13|15|16) ;;
-            *) echo "not an edition window — no reel"; exit 0 ;;
-          esac
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            case "$HOUR" in
+              00|01|07|08|12|13|15|16) ;;
+              *) echo "not an edition window — no reel"; exit 0 ;;
+            esac
+          else
+            echo "slot-guard recovery — edition window check bypassed"
+          fi
           # No carousel published by this run means no edition, so no reel. This
           # is what duplicated reels on 27 Nov: the push skipped and the reel
           # still went out.

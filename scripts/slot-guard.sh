@@ -66,9 +66,10 @@ import sys, json, datetime
 d = json.load(sys.stdin).get("workflow_runs", [])
 now = datetime.datetime.now(datetime.timezone.utc)
 for r in d:
-    if r.get("status") in ("queued", "in_progress", "pending"):
+    is_recovery = r.get("event") == "workflow_dispatch" and str(r.get("display_title", "")).startswith("slot-recovery-")
+    if r.get("status") in ("queued", "in_progress", "pending") and (r.get("event") == "schedule" or is_recovery):
         print("busy"); break
-    if r.get("conclusion") == "success":
+    if r.get("conclusion") == "success" and (r.get("event") == "schedule" or is_recovery):
         t = datetime.datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
         if (now - t).total_seconds() < 1800:
             print("justran")
@@ -85,5 +86,5 @@ curl -s -m 30 -X POST \
   -H "Authorization: Bearer $GH_TOKEN" \
   -H "Accept: application/vnd.github+json" \
   "https://api.github.com/repos/informalbuff-cell/informalbuff-pipeline/actions/workflows/ingest.yml/dispatches" \
-  -d '{"ref":"main"}' -o /dev/null -w '%{http_code}\n' >> "$LOG"
+  -d "{\"ref\":\"main\",\"inputs\":{\"slot_recovery\":\"true\",\"edition\":\"$SLOT\"}}" -o /dev/null -w '%{http_code}\n' >> "$LOG"
 say "$SLOT dispatched"

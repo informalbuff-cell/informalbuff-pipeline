@@ -17,7 +17,7 @@ RSS / editorial queue
         └── platforms/*  → one module per network, each guarded by its own secrets
 ```
 
-Local scripts default to **dry run**. The scheduled workflow explicitly runs live at the four edition windows; manual GitHub Actions dispatches are always dry-run. Never run a manual live push to test the networks.
+Local scripts default to **dry run**. The scheduled workflow explicitly runs live at the four edition windows; ordinary manual dispatches are dry-run. Only the slot-guard recovery input can request a live recovery after its Instagram timestamp check finds a missed edition. Never use recovery as a test or as a substitute for normal scheduling.
 
 ## Workflows
 
