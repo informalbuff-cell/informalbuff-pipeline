@@ -7,6 +7,9 @@ BENCH = ROOT / "local-news-bench"
 SITE = ROOT / "news-portal"
 offset = int(sys.argv[1]) if len(sys.argv) > 1 else 0
 assert 0 <= offset < 13, "desk offset must be 0..12"
+excluded = sys.argv[2] if len(sys.argv) > 2 else ""
+assert not excluded or (len(excluded.split(",")) <= 3 and all(x.isdecimal() and int(x) > 0 for x in excluded.split(","))), "invalid excluded candidate IDs"
+result_path = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else BENCH / "local-write-result.json"
 for port in (18765, 18766):
     with socket.socket() as s:
         assert s.connect_ex(("127.0.0.1", port)) != 0, f"port {port} already occupied"
@@ -43,9 +46,10 @@ try:
     start([str(SITE / "node_modules/.bin/next"), "dev", "--hostname", "127.0.0.1", "--port", "18766"], SITE, "local-write-site.log")
     # Avoid rendering the homepage/database just to check readiness.
     ready("http://127.0.0.1:18766/robots.txt")
-    request = urllib.request.Request(f"http://127.0.0.1:18766/api/cron/write?limit=1&perDesk=1&deskOffset={offset}", headers={"x-ingest-key": key})
+    request = urllib.request.Request(f"http://127.0.0.1:18766/api/cron/write?limit=1&perDesk=1&deskOffset={offset}&excludeIds={excluded}", headers={"x-ingest-key": key})
     with urllib.request.urlopen(request, timeout=640) as r: result = json.load(r)
     (BENCH / "local-write-result.json").write_text(json.dumps(result, indent=2))
+    if result_path != BENCH / "local-write-result.json": result_path.write_text(json.dumps(result, indent=2))
     print(json.dumps(result), flush=True)
     if not result.get("written"): sys.exit(2)
 finally:

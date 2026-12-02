@@ -10,7 +10,7 @@ say() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
 # A stale lock deliberately blocks writes until an operator checks its owner.
 if ! mkdir "$LOCK" 2>/dev/null; then say 'Worker already running or stale lock requires inspection'; exit 1; fi
 printf '%s\n' "$$" > "$LOCK/pid"
-cleanup() { status=$?; trap - EXIT; if [ "$status" -ne 0 ]; then say "FAILED (exit $status)"; fi; rm -f "$LOCK/pid" "$LOCK/sweep.json"; rmdir "$LOCK"; exit "$status"; }
+cleanup() { status=$?; trap - EXIT; if [ "$status" -ne 0 ]; then say "FAILED (exit $status)"; fi; rm -f "$LOCK/pid" "$LOCK/sweep.json" "$LOCK/attempt.json"; rmdir "$LOCK"; exit "$status"; }
 trap cleanup EXIT
 worker_pid=""
 stop() { trap - INT TERM; if [ -n "$worker_pid" ]; then kill -TERM "$worker_pid" 2>/dev/null || true; wait "$worker_pid" 2>/dev/null || true; fi; exit 143; }
@@ -32,11 +32,36 @@ result = json.load(open(sys.argv[1]))
 assert result.get('ok') is True and not result.get('databaseFailures'), 'Feed sweep failed'
 print(json.dumps({k: result.get(k) for k in ('ok', 'fetched', 'inserted', 'failures', 'databaseFailures')}))
 PY
-# One bounded attempt per run until clean scheduled throughput is measured.
+# A gate rejection is not an infrastructure failure: try another candidate,
+# at most three times, stopping after the first verified publication.
 offset=$(( $(date -u +%H | sed 's/^0//') % 13 ))
-say "Writing with local Gemma (desk offset $offset)..."
-python3 "$PIPELINE/mac/local-write.py" "$offset" >> "$LOG" 2>&1 &
-worker_pid=$!
-wait "$worker_pid"
-worker_pid=""
-say '=== Website run completed ==='
+excluded=""
+for attempt in 1 2 3; do
+  desk_offset=$(( (offset + attempt - 1) % 13 ))
+  say "Writing with local Gemma (attempt $attempt/3, desk offset $desk_offset)..."
+  python3 "$PIPELINE/mac/local-write.py" "$desk_offset" "$excluded" "$LOCK/attempt.json" >> "$LOG" 2>&1 &
+  worker_pid=$!
+  status=0
+  wait "$worker_pid" || status=$?
+  worker_pid=""
+  # Startup, HTTP and uncertain infrastructure errors must not be replayed.
+  if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then exit "$status"; fi
+  excluded=$(python3 - "$LOCK/attempt.json" "$excluded" "$status" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+assert result.get('ok') is True, 'Invalid write receipt'
+assert (int(result.get('written', 0)) > 0) == (sys.argv[3] == '0'), 'Worker status/receipt mismatch'
+ids = [x for x in sys.argv[2].split(',') if x]
+for item in result.get('results', []):
+    candidate = str(item['id'])
+    assert candidate.isdecimal() and int(candidate) > 0, 'Invalid candidate receipt'
+    assert candidate not in ids, 'Worker reselected an attempted candidate'
+    ids.append(candidate)
+print(','.join(ids))
+PY
+)
+  if [ "$status" -eq 0 ]; then say "=== Website run completed (attempt $attempt/3) ==="; exit 0; fi
+  say "No article published on attempt $attempt/3; editorial/photo gates retained"
+done
+say 'No article published after three distinct-candidate attempts'
+exit 2
