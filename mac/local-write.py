@@ -12,6 +12,8 @@ for port in (18765, 18766):
         assert s.connect_ex(("127.0.0.1", port)) != 0, f"port {port} already occupied"
 key = next(line.split("=", 1)[1].strip().strip('"') for line in (SITE / ".env.ingest").read_text().splitlines() if line.startswith("INGEST_API_KEY="))
 env = os.environ.copy()
+# launchd omits sbin; the safety guard needs macOS sysctl.
+env["PATH"] = env.get("PATH", "/usr/bin:/bin") + ":/usr/sbin:/sbin"
 env.update(HF_HOME=str(BENCH / "hf"), HF_HUB_OFFLINE="1", TMPDIR=str(BENCH / "tmp"), PYTHONDONTWRITEBYTECODE="1", BENCH_TIMEOUT="680",
     INGEST_API_KEY=key, AI_BASE_URL="http://127.0.0.1:18765/v1", AI_API_KEY="local-only", AI_MODEL=str(BENCH / "gemma-26b-offloaded"), AI_FALLBACK="",
     NODE_OPTIONS="--require=" + str(ROOT / "pipeline/mac/neon-dns.cjs"))
