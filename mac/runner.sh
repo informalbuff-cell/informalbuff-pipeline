@@ -12,6 +12,9 @@ if ! mkdir "$LOCK" 2>/dev/null; then say 'Worker already running or stale lock r
 printf '%s\n' "$$" > "$LOCK/pid"
 cleanup() { status=$?; trap - EXIT; if [ "$status" -ne 0 ]; then say "FAILED (exit $status)"; fi; rm -f "$LOCK/pid" "$LOCK/sweep.json"; rmdir "$LOCK"; exit "$status"; }
 trap cleanup EXIT
+worker_pid=""
+stop() { trap - INT TERM; if [ -n "$worker_pid" ]; then kill -TERM "$worker_pid" 2>/dev/null || true; wait "$worker_pid" 2>/dev/null || true; fi; exit 143; }
+trap stop INT TERM
 say '=== Website run started ==='
 INGEST_API_KEY=$(python3 - "$ROOT/news-portal/.env.ingest" <<'PY'
 import pathlib, sys
@@ -32,5 +35,8 @@ PY
 # One bounded attempt per run until clean scheduled throughput is measured.
 offset=$(( $(date -u +%H | sed 's/^0//') % 13 ))
 say "Writing with local Gemma (desk offset $offset)..."
-python3 "$PIPELINE/mac/local-write.py" "$offset" >> "$LOG" 2>&1
+python3 "$PIPELINE/mac/local-write.py" "$offset" >> "$LOG" 2>&1 &
+worker_pid=$!
+wait "$worker_pid"
+worker_pid=""
 say '=== Website run completed ==='
