@@ -2,7 +2,7 @@
 
 Automated news publishing for [informalbuff.vercel.app](https://informalbuff.vercel.app). The public website and article database stay in the cloud; scheduled collection, article writing and the social worker run through GitHub Actions. This pipeline uses its existing Remotion renderer—no Postiz or OpenMontage.
 
-The scheduled production workflow runs on GitHub Actions; the Mac migration is not installed. The public site and article data remain on Vercel/Neon, with article images on Cloudinary.
+The existing Mac launchd job `ai.informalbuff.pipeline` invokes `mac/runner.sh` every 3,600 seconds for website collection and local Gemma writing. GitHub Actions remains the sole owner of social editions. A configured schedule is not proof of a successful scheduled write. The public site and article data remain on Vercel/Neon, with article images on Cloudinary.
 
 ## How it works
 
@@ -67,8 +67,8 @@ Prints the article it selected and every payload it would send. No network write
 - Instagram publishes first. Meta mirrors that post onto the Facebook Page by itself; if the mirror appears within a minute the pipeline skips its own Facebook post, so a story never lands twice. If no mirror appears, the pipeline posts to Facebook itself.
 - Every platform call is idempotent-guarded by that state file, and failures are reported, not retried blindly.
 
-## Bounded local Gemma worker (not scheduled yet)
+## Bounded local Gemma website worker
 
-`python3 mac/local-write.py 6` starts a loopback-only Gemma 26B endpoint and the existing site writer, makes one real cloud-queue write attempt, saves its result under `local-news-bench/local-write-result.json`, then stops both services. The optional offset is 0–12; desk selection also rotates with the UTC hour. Exit 2 means no article was written; it is not success. This is a manual diagnostic worker, not an hourly schedule.
+`python3 mac/local-write.py 6` starts a loopback-only Gemma 26B endpoint and the existing site writer, makes one real cloud-queue write attempt, saves its result under `local-news-bench/local-write-result.json`, then stops both services. The optional offset is 0–12; desk selection also rotates with the UTC hour. Exit 2 means no article was written; it is not success. This bounded worker is also called once per run by `mac/runner.sh`; one attempt can publish zero articles when a gate rejects it.
 
-The worker uses the site's existing database/cloudinary credentials and ingest key, with no cloud model fallback. Source retrieval, source review, duplicate and editorial/photo gates still apply. The DNS fallback changes only this worker process, never macOS DNS. Do not point Vercel at the Mac's loopback address. Moving the hourly schedule requires an authorized worker scheduler and disabling the old cloud-writing calls after a successful release test; existing social slots remain separate.
+The worker uses the site's existing database/cloudinary credentials and ingest key, with no cloud model fallback. Source retrieval, source review, duplicate and editorial/photo gates still apply. The DNS fallback changes only this worker process, never macOS DNS. Do not point Vercel at the Mac's loopback address. The wrapper reuses the existing hourly launchd invocation, exports the ingest credential from `news-portal/.env.ingest`, sweeps feeds, then invokes local Gemma. An atomic directory lock prevents overlapping wrapper runs; a stale lock requires inspecting the recorded PID before removal. Failures exit nonzero and are recorded in `state/mac-runner.log`. It does not publish social posts or reels, run slot recovery, delete rendered assets, or call the cloud writer. GitHub cloud-writing calls must be disabled separately when the local release is verified; existing social slots remain separate.

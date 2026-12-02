@@ -1,0 +1,36 @@
+#!/bin/bash
+# Website-only worker; GitHub Actions remains the sole social edition owner.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+PIPELINE="$ROOT/pipeline"
+LOG="$PIPELINE/state/mac-runner.log"
+LOCK="$PIPELINE/state/mac-runner.lock"
+mkdir -p "$PIPELINE/state"
+say() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
+# A stale lock deliberately blocks writes until an operator checks its owner.
+if ! mkdir "$LOCK" 2>/dev/null; then say 'Worker already running or stale lock requires inspection'; exit 1; fi
+printf '%s\n' "$$" > "$LOCK/pid"
+cleanup() { status=$?; trap - EXIT; if [ "$status" -ne 0 ]; then say "FAILED (exit $status)"; fi; rm -f "$LOCK/pid" "$LOCK/sweep.json"; rmdir "$LOCK"; exit "$status"; }
+trap cleanup EXIT
+say '=== Website run started ==='
+INGEST_API_KEY=$(python3 - "$ROOT/news-portal/.env.ingest" <<'PY'
+import pathlib, sys
+key = next(line.split('=', 1)[1].strip().strip(chr(34) + chr(39)) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.startswith('INGEST_API_KEY='))
+assert key, 'INGEST_API_KEY missing'
+print(key)
+PY
+)
+export INGEST_API_KEY
+say 'Sweeping feeds...'
+curl -fsS --max-time 90 -o "$LOCK/sweep.json" -H "x-ingest-key: $INGEST_API_KEY" 'https://informalbuff.vercel.app/api/cron/ingest'
+python3 - "$LOCK/sweep.json" >> "$LOG" <<'PY'
+import json, sys
+result = json.load(open(sys.argv[1]))
+assert result.get('ok') is True and not result.get('databaseFailures'), 'Feed sweep failed'
+print(json.dumps({k: result.get(k) for k in ('ok', 'fetched', 'inserted', 'failures', 'databaseFailures')}))
+PY
+# One bounded attempt per run until clean scheduled throughput is measured.
+offset=$(( $(date -u +%H | sed 's/^0//') % 13 ))
+say "Writing with local Gemma (desk offset $offset)..."
+python3 "$PIPELINE/mac/local-write.py" "$offset" >> "$LOG" 2>&1
+say '=== Website run completed ==='
