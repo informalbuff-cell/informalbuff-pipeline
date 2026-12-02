@@ -5,6 +5,7 @@ import { SITE, INGEST_KEY, meta, telegram } from './config.js'
 import { deliveryErrors } from './delivery-errors.js'
 import { telegramPhotoAlbum } from './telegram-album.js'
 import { hasStoryPhoto } from './story-photo.js'
+import { publishedStory, definiteGraphFailure } from './instagram-reconcile.js'
 
 const GRAPH = 'https://graph.facebook.com/v21.0'
 const DRY_RUN = process.env.DRY_RUN !== 'false'
@@ -27,7 +28,7 @@ async function graph(path, params, method = 'POST') {
   const res = await fetch(url, method === 'GET' ? undefined : { method, body })
   let data
   try { data = await res.json() } catch { throw new Error(`${path}: invalid Graph response`) }
-  if (!res.ok || data.error) throw new PlatformError(`${path}: ${data.error?.message || res.status}`, res.status < 500)
+  if (!res.ok || data.error) throw new PlatformError(`${path}: ${data.error?.message || res.status}`, definiteGraphFailure(path, res.status))
   return data
 }
 
@@ -90,6 +91,10 @@ async function instagramCarousel(story, images, caption) {
   const slots = await claim(story, 'instagram')
   if (!slots.claimed) return { ok: slots.status === 'published', skipped: slots.status }
   try {
+    // Meta has returned a publish error even though the carousel went live.
+    const recent = await graph(`${meta.igUserId}/media`, { fields: 'id,caption,media_type', limit: '100' }, 'GET')
+    const existing = publishedStory(recent.data || [], story.url)
+    if (existing) return await finish(story, 'instagram', existing.id)
     const children = []
     for (const image of images) {
       children.push((await graph(`${meta.igUserId}/media`, { image_url: jpg(image), is_carousel_item: 'true' })).id)
