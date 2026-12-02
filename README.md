@@ -66,3 +66,9 @@ Prints the article it selected and every payload it would send. No network write
 - One post per platform per article, recorded in `state/published.json` so a rerun cannot double-post.
 - Instagram publishes first. Meta mirrors that post onto the Facebook Page by itself; if the mirror appears within a minute the pipeline skips its own Facebook post, so a story never lands twice. If no mirror appears, the pipeline posts to Facebook itself.
 - Every platform call is idempotent-guarded by that state file, and failures are reported, not retried blindly.
+
+## Bounded local Gemma worker (not scheduled yet)
+
+`python3 mac/local-write.py 6` starts a loopback-only Gemma 26B endpoint and the existing site writer, makes one real cloud-queue write attempt, saves its result under `local-news-bench/local-write-result.json`, then stops both services. The optional offset is 0–12; desk selection also rotates with the UTC hour. Exit 2 means no article was written; it is not success. This is a manual diagnostic worker, not an hourly schedule.
+
+The worker uses the site's existing database/cloudinary credentials and ingest key, with no cloud model fallback. Source retrieval, source review, duplicate and editorial/photo gates still apply. The DNS fallback changes only this worker process, never macOS DNS. Do not point Vercel at the Mac's loopback address. Moving the hourly schedule requires an authorized worker scheduler and disabling the old cloud-writing calls after a successful release test; existing social slots remain separate.
