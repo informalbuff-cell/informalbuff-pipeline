@@ -35,21 +35,28 @@ for spec in "05:30 morning" "12:30 afternoon" "17:30 evening" "20:30 night"; do
 done
 [ -z "$SLOT" ] && exit 0
 
-# Latest Instagram post
-LAST=$(curl -s -m 25 \
+# Latest Instagram post. An API failure is not evidence of a missed slot.
+set -o pipefail
+if ! LAST=$(curl -fsS -m 25 \
   "https://graph.facebook.com/v21.0/${IG_USER_ID}/media?fields=timestamp&limit=1&access_token=${META_PAGE_TOKEN}" \
-  | python3 -c 'import sys,json;d=json.load(sys.stdin).get("data",[]);print(d[0]["timestamp"] if d else "")' 2>/dev/null)
+  2>/dev/null | python3 -c 'import sys,json;d=json.load(sys.stdin)["data"];assert isinstance(d,list);print(d[0]["timestamp"] if d else "")' 2>/dev/null); then
+  say "$SLOT Instagram status unavailable — not dispatching"
+  exit 1
+fi
 
 AGE_MIN=999
 if [ -n "$LAST" ]; then
-  AGE_MIN=$(python3 - "$LAST" <<'PY'
+  if ! AGE_MIN=$(python3 - "$LAST" <<'PY'
 import sys, datetime
 ts = sys.argv[1].replace('+0000','+00:00')
 then = datetime.datetime.fromisoformat(ts)
 now = datetime.datetime.now(datetime.timezone.utc)
 print(int((now - then).total_seconds() // 60))
 PY
-)
+); then
+    say "$SLOT Instagram timestamp invalid — not dispatching"
+    exit 1
+  fi
 fi
 
 if [ "$AGE_MIN" -le "$SLOT_AGE" ]; then
