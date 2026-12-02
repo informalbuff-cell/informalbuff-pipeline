@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { SITE, INGEST_KEY, meta, telegram } from './config.js'
 import { deliveryErrors } from './delivery-errors.js'
 import { telegramPhotoAlbum } from './telegram-album.js'
+import { hasStoryPhoto } from './story-photo.js'
 
 const GRAPH = 'https://graph.facebook.com/v21.0'
 const DRY_RUN = process.env.DRY_RUN !== 'false'
@@ -191,6 +192,8 @@ async function main() {
   const unique = []
   const seen = new Set()
   for (const story of bundle.stories || []) {
+    // An article awaiting a photo must not block every photo-ready story.
+    if (!hasStoryPhoto(story)) { log(`skipping ${story.slug}: no article photo`); continue }
     const titleKey = (story.title || '').toLocaleLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 90)
     if (!story.slug || !titleKey || seen.has(story.slug) || [...unique].some((x) => x.titleKey === titleKey)) continue
     seen.add(story.slug)
