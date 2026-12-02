@@ -37,6 +37,8 @@ Instagram's quota endpoint is checked before a batch. The worker uses a conserva
 
 `reel/render.mjs` consumes the same edition's stories, downloads the story cards and lead photo concurrently, then renders the video with Remotion at concurrency 2. Reel publication checks the same Instagram rolling budget and records separate receipts for Instagram, Facebook and Telegram. Local reel files and social-render images are temporary and can be pruned after a short retention window; article images and article content remain in their cloud stores.
 
+The dedicated publisher hands only stories with a newly confirmed Instagram or Facebook carousel to the reel. Already-published skips, reconciled old Instagram posts, unknown outcomes and Telegram-only delivery do not create a fresh edition flag. A partial delivery may still produce a reel when at least one Meta destination genuinely received a new carousel; other failures remain independently recorded and are not replayed.
+
 ## Secrets
 
 Add these in Settings → Secrets and variables → Actions. Missing secrets simply disable that platform; the run still succeeds for the others.

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /** One verified article per social post; asset preparation is parallel, network publishes are serialized. */
-import { writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { SITE, INGEST_KEY, meta, telegram } from './config.js'
-import { deliveryErrors } from './delivery-errors.js'
+import { deliveryErrors, freshMetaStories } from './delivery-errors.js'
 import { telegramPhotoAlbum } from './telegram-album.js'
 import { hasStoryPhoto } from './story-photo.js'
 import { publishedStory, definiteGraphFailure } from './instagram-reconcile.js'
@@ -50,9 +50,9 @@ async function claim(story, platform) {
   return { claimed: false, status, id: r.current?.remote_id || null }
 }
 
-async function finish(story, platform, id) {
+async function finish(story, platform, id, fresh = false) {
   await outbox('complete', story, platform, { remoteId: String(id) })
-  return { ok: true, id: String(id) }
+  return { ok: true, id: String(id), fresh }
 }
 
 async function failed(story, platform, error) {
@@ -103,7 +103,7 @@ async function instagramCarousel(story, images, caption) {
     const parent = await graph(`${meta.igUserId}/media`, { media_type: 'CAROUSEL', children: children.join(','), caption })
     await waitFor(parent.id)
     const published = await graph(`${meta.igUserId}/media_publish`, { creation_id: parent.id })
-    return await finish(story, 'instagram', published.id)
+    return await finish(story, 'instagram', published.id, true)
   } catch (e) {
     return failed(story, 'instagram', e)
   }
@@ -113,17 +113,17 @@ async function facebookWithMirror(story, images, caption, instagramResult, insta
   const slots = await claim(story, 'facebook')
   if (!slots.claimed) return { ok: slots.status === 'published', skipped: slots.status }
   try {
-    if (instagramResult?.ok) {
+    if (instagramResult?.ok && instagramResult.fresh) {
       // Linked Instagram accounts may cross-post to the Page automatically.
       // Allow the copy to arrive before creating a second Facebook post.
       await sleep(45_000)
       const mirror = await facebookMirrorSince(instagramStartedAt)
-      if (mirror?.id) return await finish(story, 'facebook', mirror.id)
+      if (mirror?.id) return await finish(story, 'facebook', mirror.id, true)
     }
     const media = []
     for (const image of images) media.push((await graph(`${meta.pageId}/photos`, { url: jpg(image), published: 'false' })).id)
     const post = await graph(`${meta.pageId}/feed`, { message: caption, attached_media: JSON.stringify(media.map((id) => ({ media_fbid: id }))) })
-    return await finish(story, 'facebook', post.id)
+    return await finish(story, 'facebook', post.id, true)
   } catch (e) {
     return failed(story, 'facebook', e)
   }
@@ -157,7 +157,7 @@ async function telegramAlbum(story, images, caption) {
     if (!data.ok) throw new PlatformError(`telegram: ${data.description || res.status}`)
     const id = data.result?.[0]?.message_id
     if (!id) throw new Error('Telegram returned no message ID; reconcile before retrying')
-    return await finish(story, 'telegram', id)
+    return await finish(story, 'telegram', id, true)
   } catch (e) {
     return failed(story, 'telegram', e)
   }
@@ -187,6 +187,8 @@ async function preflight(urls) {
 }
 
 async function main() {
+  // An early return or failed rerun must not inherit a previous edition's reel flag.
+  if (!DRY_RUN) rmSync('edition-published.json', { force: true })
   if (!INGEST_KEY) throw new Error('INGEST_API_KEY missing')
   if (!DRY_RUN && !meta.igEnabled && !meta.enabled && !telegram.enabled) throw new Error('no destination credentials configured')
   const url = `${SITE}/api/bundle?mixed=1&limit=${MAX_STORIES}&platform=instagram&edition=${encodeURIComponent(edition)}`
@@ -274,9 +276,8 @@ async function main() {
     return
   }
 
-  const publishedMeta = outcomes.flatMap((x) => [x.instagram?.ok, x.facebook?.ok]).some(Boolean)
-  if (publishedMeta) {
-    const stories = outcomes.filter((x) => x.slug && (x.instagram?.ok || x.facebook?.ok)).slice(0, 10)
+  const stories = freshMetaStories(outcomes).slice(0, 10)
+  if (stories.length) {
     writeFileSync('last-bundle.json', JSON.stringify({ edition, at: new Date().toISOString(), stories: stories.map((x) => ({ slug: x.slug, title: x.title })) }))
     writeFileSync('edition-published.json', JSON.stringify({ at: new Date().toISOString(), edition, count: stories.length }))
   }
