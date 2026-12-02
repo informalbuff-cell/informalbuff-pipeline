@@ -68,14 +68,20 @@ jobs:
         run: |
           # Six sequential one-story calls avoid the site's observed function
           # timeout on multi-story batches. Quality gates can publish fewer.
+          failed=0
           for offset in 0 1 2 3 4 5; do
+            : > write.json
             code=$(curl -s --max-time 180 -o write.json -w "%{http_code}" \
               -H "x-ingest-key: $INGEST_API_KEY" \
               "$SITE_URL/api/cron/write?limit=1&perDesk=1&deskOffset=$offset") || code=000
             head -c 700 write.json 2>/dev/null; echo
-            if [ "$code" = "503" ]; then echo "writer not configured — nothing published"; break; fi
-            if [ "$code" != "200" ]; then echo "write call $((offset + 1)) returned $code — continuing"; fi
+            if [ "$code" != "200" ] || ! node src/check-write-result.js write.json; then
+              echo "::error::Writer attempt $((offset + 1)) failed (HTTP $code)"
+              failed=1
+            fi
+            if [ "$code" = "401" ] || [ "$code" = "403" ] || [ "$code" = "503" ]; then break; fi
           done
+          exit "$failed"
 
       # The owner does not want a review queue: publish anything that has a real
       # picture and a real body, leave the rest behind.
@@ -113,7 +119,11 @@ jobs:
 
       - name: Push recovered edition
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true'
-        run: node src/push-dedicated.js "${{ github.event.inputs.edition }}"
+        env:
+          RECOVERY_EDITION: ${{ github.event.inputs.edition }}
+        run: |
+          case "$RECOVERY_EDITION" in morning|afternoon|evening|night) ;; *) exit 1 ;; esac
+          node src/push-dedicated.js "$RECOVERY_EDITION"
 
       - name: Push editions
         if: github.event_name == 'schedule' && (github.event.schedule == '0 0 * * *' || github.event.schedule == '0 7 * * *' || github.event.schedule == '0 12 * * *' || github.event.schedule == '0 15 * * *')
@@ -139,7 +149,8 @@ jobs:
           node src/push-dedicated.js "$EDITION"
       # Reel render shares the matching social-slot run, never a separate job.
       - name: Publish reel for this edition
-        if: (github.event_name == 'schedule' && (github.event.schedule == '0 0 * * *' || github.event.schedule == '0 7 * * *' || github.event.schedule == '0 12 * * *' || github.event.schedule == '0 15 * * *')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true')
+        if: >-
+          !cancelled() && ((github.event_name == 'schedule' && (github.event.schedule == '0 0 * * *' || github.event.schedule == '0 7 * * *' || github.event.schedule == '0 12 * * *' || github.event.schedule == '0 15 * * *')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery == 'true'))
         env:
           # Release-asset hosting needs the token; it is not exported by default.
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
