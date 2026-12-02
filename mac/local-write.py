@@ -24,7 +24,9 @@ jobs = []
 logs = []
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 def start(args, cwd, name):
-    log = open(BENCH / name, "w")
+    log = open(BENCH / name, "a")
+    log.write(f"\n=== Worker attempt {datetime.datetime.now(datetime.timezone.utc).isoformat()} pid={os.getpid()} desk={offset} ===\n")
+    log.flush()
     logs.append(log)
     p = subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     jobs.append(p)
