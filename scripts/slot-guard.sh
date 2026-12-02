@@ -19,7 +19,7 @@ set +a
 GH_TOKEN=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null | grep '^password=' | cut -d= -f2-)
 [ -z "${GH_TOKEN:-}" ] && { say "no github token"; exit 0; }
 
-# Which slot are we responsible for? Any slot that finished 70-200 minutes
+# Which slot are we responsible for? Any slot that finished 51-200 minutes
 # ago: GitHub delays runs by up to 50 minutes, so acting earlier than that
 # would race the scheduler instead of covering for it.
 SLOT=""
@@ -31,7 +31,7 @@ for spec in "05:30 morning" "12:30 afternoon" "17:30 evening" "20:30 night"; do
   SLOT_EPOCH=$(TZ=Asia/Kolkata date -j -f "%Y-%m-%d %H:%M" "$(TZ=Asia/Kolkata date +%Y-%m-%d) $HHMM" +%s 2>/dev/null)
   [ -z "$SLOT_EPOCH" ] && continue
   AGE=$(( (NOW_EPOCH - SLOT_EPOCH) / 60 ))
-  if [ "$AGE" -ge 70 ] && [ "$AGE" -le 200 ]; then SLOT="$NAME"; SLOT_AGE=$AGE; fi
+  if [ "$AGE" -gt 50 ] && [ "$AGE" -le 200 ]; then SLOT="$NAME"; SLOT_AGE=$AGE; fi
 done
 [ -z "$SLOT" ] && exit 0
 
@@ -65,12 +65,13 @@ if [ "$AGE_MIN" -le "$SLOT_AGE" ]; then
 fi
 
 # A run may already be queued or working — dispatching again posts twice.
-RECENT=$(curl -s -m 20 \
+if ! RECENT=$(curl -fsS -m 20 \
   -H "Authorization: Bearer $GH_TOKEN" \
   "https://api.github.com/repos/informalbuff-cell/informalbuff-pipeline/actions/runs?per_page=5" \
   | python3 -c '
 import sys, json, datetime
-d = json.load(sys.stdin).get("workflow_runs", [])
+d = json.load(sys.stdin)["workflow_runs"]
+assert isinstance(d, list)
 now = datetime.datetime.now(datetime.timezone.utc)
 for r in d:
     is_recovery = r.get("event") == "workflow_dispatch" and str(r.get("display_title", "")).startswith("slot-recovery-")
@@ -81,7 +82,10 @@ for r in d:
         if (now - t).total_seconds() < 1800:
             print("justran")
         break
-' 2>/dev/null)
+' 2>/dev/null); then
+  say "$SLOT GitHub run status unavailable — not dispatching"
+  exit 1
+fi
 
 if [ -n "$RECENT" ]; then
   say "$SLOT still missing, but a run is $RECENT — not dispatching again"
@@ -89,9 +93,13 @@ if [ -n "$RECENT" ]; then
 fi
 
 say "$SLOT MISSING — last post ${AGE_MIN}m ago, dispatching"
-curl -s -m 30 -X POST \
+if ! CODE=$(curl -fsS -m 30 -X POST \
   -H "Authorization: Bearer $GH_TOKEN" \
   -H "Accept: application/vnd.github+json" \
   "https://api.github.com/repos/informalbuff-cell/informalbuff-pipeline/actions/workflows/ingest.yml/dispatches" \
-  -d "{\"ref\":\"main\",\"inputs\":{\"slot_recovery\":\"true\",\"edition\":\"$SLOT\"}}" -o /dev/null -w '%{http_code}\n' >> "$LOG"
-say "$SLOT dispatched"
+  -d "{\"ref\":\"main\",\"inputs\":{\"slot_recovery\":\"true\",\"edition\":\"$SLOT\"}}" -o /dev/null -w '%{http_code}'); then
+  say "$SLOT dispatch failed — verify GitHub before retry"
+  exit 1
+fi
+[ "$CODE" = "204" ] || { say "$SLOT dispatch not accepted: HTTP $CODE"; exit 1; }
+say "$SLOT dispatch accepted (delivery not yet confirmed)"

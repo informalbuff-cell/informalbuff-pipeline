@@ -20,3 +20,10 @@ test('scheduled publishing and missed-slot guard use the four agreed IST windows
     assert.ok(guard.includes(`"${guardSlot}"`), `slot guard checks ${guardSlot}`)
   }
 })
+
+test('slot guard waits over 50 minutes and fails closed on unknown GitHub status', () => {
+  assert.ok(guard.includes('"$AGE" -gt 50'))
+  assert.ok(guard.includes('GitHub run status unavailable — not dispatching'))
+  assert.ok(guard.includes('dispatch accepted (delivery not yet confirmed)'))
+  assert.ok(guard.includes('"$CODE" = "204"'))
+})
