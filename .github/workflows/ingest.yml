@@ -83,14 +83,9 @@ jobs:
           done
           exit "$failed"
 
-      # The owner does not want a review queue: publish anything that has a real
-      # picture and a real body, leave the rest behind.
-      - name: Auto-publish ready drafts
-        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
-        run: |
-          curl -s --max-time 90 -X POST \
-            -H "x-ingest-key: $INGEST_API_KEY" \
-            "$SITE_URL/api/cron/autopublish" | head -c 400; echo
+      # Publication belongs to the guarded writer above. Legacy bulk draft
+      # approval and source-photo backfills are disabled by the site; never call
+      # them here or substitute an unreviewed mutation to increase output.
 
       # Older stories were written from the wire teaser alone. Upgrade two an
       # hour with the full-story writer until the archive matches the new standard.
@@ -104,14 +99,6 @@ jobs:
               -H "x-ingest-key: $INGEST_API_KEY" \
               "$SITE_URL/api/admin/rewrite?batch=1" | head -c 300; echo
           done
-
-      # Repair missing or non-static photo assets from a relevant source or licensed image.
-      - name: Ensure every article has an image
-        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
-        run: |
-          curl -s --max-time 240 -X POST \
-            -H "x-ingest-key: $INGEST_API_KEY" \
-            "$SITE_URL/api/admin/backfill-images" | head -c 400; echo
 
       - name: Push editions (manual dry-run)
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery != 'true'

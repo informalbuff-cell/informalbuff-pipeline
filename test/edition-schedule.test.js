@@ -37,3 +37,14 @@ test('slot guard waits over 50 minutes and fails closed on unknown GitHub status
   assert.ok(guard.includes('dispatch accepted (delivery not yet confirmed)'))
   assert.ok(guard.includes('"$CODE" = "204"'))
 })
+
+
+test('hourly workflow uses guarded writing without legacy publication or photo mutations', () => {
+  assert.equal(workflow.includes('/api/cron/autopublish'), false)
+  assert.equal(workflow.includes('/api/admin/backfill-images'), false)
+  assert.equal(workflow.includes('/api/cron/publish'), false)
+  assert.ok(workflow.includes('/api/cron/write?limit=1&perDesk=1&deskOffset=$offset'))
+  assert.ok(workflow.includes('node src/check-write-result.js write.json'))
+  assert.ok(workflow.includes('node src/push-dedicated.js'))
+  assert.ok(workflow.includes('node src/publish-reel.js'))
+})
