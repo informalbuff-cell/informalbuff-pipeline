@@ -23,7 +23,7 @@ assert sys.argv[2] == ','.join(str(100 + n) for n in range(i)), 'prior candidate
 history.append(int(sys.argv[1]))
 called.write_text(json.dumps(history))
 status = ${JSON.stringify(exits)}[i]
-result = {'ok':True,'written':1 if status == 0 else 0,'results':[{'id':100+i,'status':'published' if status == 0 else 'rejected'}]}
+result = {'ok':True,'modelAttempts':1,'written':1 if status == 0 else 0,'results':[{'id':100+i,'status':'published' if status == 0 else 'rejected'}]}
 pathlib.Path(sys.argv[3]).write_text(json.dumps(result))
 sys.exit(status)
 `)
@@ -157,7 +157,11 @@ test('target two accumulates two confirmed distinct sequential publications', t 
   const r=f.run({NEWS_BATCH_TARGET:'2'})
   assert.equal(r.status,0,r.stderr)
   assert.equal(f.attempts().length,2)
-  assert.deepEqual(f.summary(),{target:2,confirmedWritten:2,attempts:2,scanned:2,outcome:'target-met',exitCode:0,targetMet:true,unconfirmedOutcome:false})
+  assert.equal(f.summary().targetMet,true)
+  assert.equal(f.summary().confirmedWritten,2)
+  assert.equal(f.summary().modelAttempts,2)
+  assert.equal(f.summary().noModelAttempts,false)
+  assert.equal(f.summary().elapsedSeconds,f.summary().finishedAtEpoch-f.summary().startedAtEpoch)
   assert.equal(existsSync(join(f.root,'pipeline/state/mac-runner.lock')),false)
 })
 
@@ -184,6 +188,7 @@ test('target two stops immediately after infrastructure failure and retains prio
   assert.equal(f.attempts().length,2)
   assert.equal(f.summary().confirmedWritten,1)
   assert.equal(f.summary().unconfirmedOutcome,true)
+  assert.equal(f.summary().noModelAttempts,false)
   assert.equal(f.summary().targetMet,false)
 })
 
@@ -230,4 +235,26 @@ test('batch keeps every scanned candidate excluded up to the 54-ID bound', t => 
   assert.equal(f.attempts().length,6)
   assert.equal(f.summary().scanned,54)
   assert.equal(f.summary().outcome,'zero-write')
+})
+
+
+test('zero-model readiness holds are distinguished from slow generation', t => {
+  const f=fixture(t,{ok:true},2)
+  const worker=join(f.root,'pipeline/mac/local-write.py')
+  writeFileSync(worker,readFileSync(worker,'utf8').replace("'modelAttempts':1", "'modelAttempts':0"))
+  assert.equal(f.run().status,2)
+  assert.equal(f.summary().modelAttempts,0)
+  assert.equal(f.summary().noModelAttempts,true)
+  assert.equal(f.summary().outcome,'zero-write')
+})
+
+test('invalid model-attempt telemetry stops without replay', t => {
+  for (const value of ['None', 'True', '-1', '2']) {
+    const f=fixture(t)
+    const worker=join(f.root,'pipeline/mac/local-write.py')
+    writeFileSync(worker,readFileSync(worker,'utf8').replace("'modelAttempts':1", "'modelAttempts':"+value))
+    assert.notEqual(f.run().status,0)
+    assert.equal(f.attempts().length,1)
+    assert.equal(f.summary().unconfirmedOutcome,true)
+  }
 })

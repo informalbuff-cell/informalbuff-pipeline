@@ -31,3 +31,11 @@ The runner permits only explicit target `1` or `2` (default `1`), up to three di
 Read `state/mac-batch-result.json` and exact logs; `confirmedWritten=2`, `targetMet=true` and `unconfirmedOutcome=false` are batch receipt proof, not editorial or image-rights approval. Verify both live URLs and source/media quality separately. A partial/zero-write/deadline outcome must remain partial, not be replayed blindly or reported as 2/2. Do not set the regular target higher until measured repeated pilots justify it.
 
 Tests: `node --test` covers receipt validation, preparation failures, six-attempt bounds, distinct candidates, partial/zero results, deadlines, interruption and no-replay behavior. `test/throughput-report.test.js` checks failed-run time and excludes unfinished/idle periods. No live model benchmark is performed by these tests.
+
+## Readiness versus inference (23:45 audit)
+
+The 20:58, 21:59 and 23:01 natural runs each examined 21 candidate receipts, published zero and recorded zero model attempts. Their source-date, image/rights, score and fetch gates prevented generation. Faster inference cannot repair this particular blockage; first supply eligible source facts and cleared images or labelled original graphics. Do not remove these gates.
+
+The batch summary now persists start/end epochs, elapsed seconds and aggregate `modelAttempts`/`noModelAttempts`, also printed to the existing log. A model attempt is an article-generation attempt, not a count of underlying generation/audit HTTP requests or token consumption. Invalid telemetry stops without replay; no model, scheduler or target changes are implied.
+
+The current local request explicitly asks for `limit=1&perDesk=1`; its wrapper default stops after one confirmed article. Historical workflow commit `91d8f1d` requested six sequential one-story calls per hour because multi-story calls had timed out. The repository's `limit=10` bundle endpoints select existing articles for social posts; they do not prove ten articles were generated at once. An earlier ten-write receipt was not located in this audit.

@@ -14,6 +14,7 @@ TARGET=0
 CONFIRMED=0
 ATTEMPTS=0
 SCANNED=0
+MODEL_ATTEMPTS=0
 OUTCOME='infrastructure-failure'
 STARTED=$(date +%s)
 # Keep a margin below 45 minutes. A full worker can need 45+45+640+30 seconds.
@@ -22,11 +23,14 @@ WORKER_BUDGET=800
 cleanup() {
   status=$?
   trap - EXIT
-  python3 - "$PIPELINE/state/mac-batch-result.json" "$TARGET" "$CONFIRMED" "$ATTEMPTS" "$SCANNED" "$OUTCOME" "$status" >> "$LOG" <<'PYSUMMARY'
+  python3 - "$PIPELINE/state/mac-batch-result.json" "$TARGET" "$CONFIRMED" "$ATTEMPTS" "$SCANNED" "$OUTCOME" "$status" "$MODEL_ATTEMPTS" "$STARTED" "$(date +%s)" >> "$LOG" <<'PYSUMMARY'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 target, written, attempts, scanned, status = map(int, [*sys.argv[2:6], sys.argv[7]])
 result = {'target': target, 'confirmedWritten': written, 'attempts': attempts, 'scanned': scanned, 'outcome': sys.argv[6], 'exitCode': status, 'targetMet': target > 0 and written >= target and status == 0, 'unconfirmedOutcome': sys.argv[6].startswith('uncertain')}
+result.update(modelAttempts=int(sys.argv[8]), startedAtEpoch=int(sys.argv[9]), finishedAtEpoch=int(sys.argv[10]), elapsedSeconds=max(0, int(sys.argv[10])-int(sys.argv[9])))
+# An attempt can include both writing and factual-audit requests; this is not token usage.
+result['noModelAttempts'] = attempts > 0 and not result['unconfirmedOutcome'] and result['modelAttempts'] == 0
 temporary = path.with_suffix('.tmp')
 temporary.write_text(json.dumps(result, indent=2))
 temporary.replace(path)
@@ -147,8 +151,10 @@ assert result.get('ok') is True, 'Invalid write receipt'
 written = result.get('written')
 assert type(written) is int and 0 <= written <= 1, 'One-story worker publication count invalid'
 assert (written > 0) == (sys.argv[3] == '0'), 'Worker status/receipt mismatch'
+model_attempts = result.get('modelAttempts')
 items = result.get('results')
 assert isinstance(items, list), 'Missing candidate receipts'
+assert type(model_attempts) is int and 0 <= model_attempts <= len(items), 'Invalid model-attempt receipt'
 assert sum(item.get('status') == 'published' for item in items) == written, 'Publication receipt count mismatch'
 ids = [x for x in sys.argv[2].split(',') if x]
 for item in items:
@@ -157,13 +163,14 @@ for item in items:
     assert candidate not in ids, 'Worker reselected an attempted candidate'
     ids.append(candidate)
 assert len(ids) <= 54, 'Candidate exclusion bound exceeded'
-print(','.join(ids), written, len(items), sep='|')
+print(','.join(ids), written, len(items), model_attempts, sep='|')
 PY
 )
-  IFS='|' read -r excluded delta scanned_delta <<< "$receipt"
+  IFS='|' read -r excluded delta scanned_delta model_delta <<< "$receipt"
   OUTCOME='running'
   CONFIRMED=$((CONFIRMED + delta))
   SCANNED=$((SCANNED + scanned_delta))
+  MODEL_ATTEMPTS=$((MODEL_ATTEMPTS + model_delta))
   if [ "$CONFIRMED" -ge "$TARGET" ]; then
     OUTCOME='target-met'
     say "=== Website run completed: confirmed $CONFIRMED/$TARGET (attempt $attempt/$MAX_ATTEMPTS) ==="
