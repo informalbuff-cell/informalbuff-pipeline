@@ -1,0 +1,63 @@
+name: website-health
+
+# Independent of the Mac writer. GitHub schedules are best-effort, not an uptime SLA.
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: website-health
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Locate previous persistent notification claim
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Failed history lookup must stop: never treat inaccessible state as first run.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?name=website-health-state&per_page=100" > artifacts.json
+          run_id=$(node --input-type=module -e 'import fs from "node:fs";const d=JSON.parse(fs.readFileSync("artifacts.json"));if(!Array.isArray(d)||d.some(p=>!Array.isArray(p.artifacts)))throw Error("Invalid artifact list");const a=d.flatMap(p=>p.artifacts).filter(x=>!x.expired&&x.name==="website-health-state"&&x.workflow_run?.head_branch==="main"&&x.workflow_run?.head_repository_id===x.workflow_run?.repository_id).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))[0];console.log(a?.workflow_run?.id||"")')
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      - name: Restore prior claim
+        if: steps.previous.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: website-health-state
+          path: .health-watch
+          run-id: ${{ steps.previous.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Observe and plan (no Telegram send)
+        env:
+          SITE_URL: ${{ secrets.SITE_URL || 'https://informalbuff.vercel.app' }}
+          INGEST_API_KEY: ${{ secrets.INGEST_API_KEY }}
+        run: node src/website-health.js plan
+      # At-most-once claim: upload success is required before any outbound notification.
+      - name: Persist claim before sending
+        id: persist
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-health-state
+          path: .health-watch/state.json
+          include-hidden-files: true
+          retention-days: 30
+          if-no-files-found: error
+      - name: Send only new private incident or recovery
+        env:
+          HEALTH_STATE_PERSISTED: 'true'
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: node src/website-health.js notify
