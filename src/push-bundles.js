@@ -1,3 +1,4 @@
+import { rssSocialEligible } from './site.js'
 #!/usr/bin/env node
 /**
  * Post one carousel per desk to Instagram and Facebook.
@@ -282,7 +283,7 @@ async function pushSignature() {
 /** The day's biggest stories, read straight from the published feed. */
 async function recapStories(limit) {
   const xml = await fetch(`${SITE}/feed.xml`).then((r) => r.text())
-  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, limit)
+  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].filter(m => rssSocialEligible(m[1])).slice(0, limit)
   const unescape = (t) =>
     t.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   return items

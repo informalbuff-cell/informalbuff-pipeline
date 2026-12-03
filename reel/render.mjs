@@ -6,6 +6,7 @@
  * The bundle gives us the same three stories the carousel used, so a reel and
  * a carousel never disagree about the day's news.
  */
+import { rssSocialEligible } from '../src/site.js'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -114,7 +115,7 @@ if (bundleNote) console.log(bundleNote)
  */
 if (!rows.length) {
   const xml = await fetch(`${SITE}/feed.xml`).then((r) => r.text())
-  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 3)
+  const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].filter(m => rssSocialEligible(m[1])).slice(0, 3)
   rows = items.map((m) => {
     const chunk = m[1]
     const title = (chunk.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/) || [])[1] || ''

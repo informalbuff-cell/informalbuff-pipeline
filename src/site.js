@@ -21,7 +21,7 @@ export async function listSlugs() {
 export async function getArticle(slug) {
   const res = await get(`/api/admin/article?slug=${encodeURIComponent(slug)}`);
   const data = await res.json();
-  return data.article || null;
+  return data.article?.social_eligible === false ? null : data.article || null;
 }
 
 export async function recentArticles(limit = 30) {
@@ -60,4 +60,9 @@ export function lede(html = '') {
   const source = quick ? quick[1] : text;
   const firstSentence = source.split(/(?<=[.!?])\s/)[0] || source;
   return firstSentence.replace(/\s+/g, ' ').trim();
+}
+
+/** New reviewed-media assets stay out of derivative feeds until credits propagate. */
+export function rssSocialEligible(chunk) {
+  return !/<ib:socialEligible>\s*false\s*<\/ib:socialEligible>/.test(chunk)
 }
