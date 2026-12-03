@@ -10,11 +10,52 @@ say() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
 # A stale lock deliberately blocks writes until an operator checks its owner.
 if ! mkdir "$LOCK" 2>/dev/null; then say 'Worker already running or stale lock requires inspection'; exit 1; fi
 printf '%s\n' "$$" > "$LOCK/pid"
-cleanup() { status=$?; trap - EXIT; if [ "$status" -ne 0 ]; then say "FAILED (exit $status)"; fi; rm -f "$LOCK/pid" "$LOCK/sweep.json" "$LOCK/prepare.json" "$LOCK/attempt.json"; rmdir "$LOCK"; exit "$status"; }
+TARGET=0
+CONFIRMED=0
+ATTEMPTS=0
+SCANNED=0
+OUTCOME='infrastructure-failure'
+STARTED=$(date +%s)
+# Keep a margin below 45 minutes. A full worker can need 45+45+640+30 seconds.
+DEADLINE=$((STARTED + 2670))
+WORKER_BUDGET=800
+cleanup() {
+  status=$?
+  trap - EXIT
+  python3 - "$PIPELINE/state/mac-batch-result.json" "$TARGET" "$CONFIRMED" "$ATTEMPTS" "$SCANNED" "$OUTCOME" "$status" >> "$LOG" <<'PYSUMMARY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+target, written, attempts, scanned, status = map(int, [*sys.argv[2:6], sys.argv[7]])
+result = {'target': target, 'confirmedWritten': written, 'attempts': attempts, 'scanned': scanned, 'outcome': sys.argv[6], 'exitCode': status, 'targetMet': target > 0 and written >= target and status == 0, 'unconfirmedOutcome': sys.argv[6].startswith('uncertain')}
+temporary = path.with_suffix('.tmp')
+temporary.write_text(json.dumps(result, indent=2))
+temporary.replace(path)
+print(json.dumps(result))
+PYSUMMARY
+  if [ "$status" -ne 0 ]; then say "FAILED (exit $status)"; fi
+  rm -f "$LOCK/pid" "$LOCK/sweep.json" "$LOCK/prepare.json" "$LOCK/attempt.json"
+  rmdir "$LOCK"
+  exit "$status"
+}
 trap cleanup EXIT
 worker_pid=""
-stop() { trap - INT TERM; if [ -n "$worker_pid" ]; then kill -TERM "$worker_pid" 2>/dev/null || true; wait "$worker_pid" 2>/dev/null || true; fi; exit 143; }
+stop() {
+  trap - INT TERM
+  OUTCOME='interrupted-before-worker'
+  if [ -n "$worker_pid" ]; then
+    OUTCOME='uncertain-interrupted'
+    say 'Run interrupted during a worker; stopping without publication replay'
+    kill -TERM "$worker_pid" 2>/dev/null || true
+    wait "$worker_pid" 2>/dev/null || true
+  fi
+  exit 143
+}
 trap stop INT TERM
+case "${NEWS_BATCH_TARGET-1}" in
+  1|2) TARGET="${NEWS_BATCH_TARGET-1}" ;;
+  *) OUTCOME='invalid-target'; say 'Invalid NEWS_BATCH_TARGET; only 1 or 2 is supported'; exit 1 ;;
+esac
+MAX_ATTEMPTS=$((TARGET * 3))
 say '=== Website run started ==='
 INGEST_API_KEY=$(python3 - "$ROOT/news-portal/.env.ingest" <<'PY'
 import pathlib, sys
@@ -54,35 +95,83 @@ then
 fi
 say 'Preparation complete; READY count is not a publication or throughput receipt'
 # A gate rejection is not an infrastructure failure: try another candidate,
-# at most three times, stopping after the first verified publication.
+# bounded distinct attempts, accumulating only confirmed publication receipts.
 offset=$(( $(date -u +%H | sed 's/^0//') % 13 ))
 excluded=""
-for attempt in 1 2 3; do
+for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
+  remaining=$((DEADLINE - $(date +%s)))
+  if [ "$remaining" -lt "$WORKER_BUDGET" ]; then
+    OUTCOME='deadline-zero'
+    if [ "$CONFIRMED" -gt 0 ]; then OUTCOME='deadline-partial'; fi
+    say "Insufficient run budget for another full worker; confirmed $CONFIRMED/$TARGET, no new generation started"
+    exit 2
+  fi
   desk_offset=$(( (offset + attempt - 1) % 13 ))
-  say "Writing with local Gemma (attempt $attempt/3, desk offset $desk_offset)..."
+  ATTEMPTS=$attempt
+  say "Writing with local Gemma (attempt $attempt/$MAX_ATTEMPTS, target $TARGET, desk offset $desk_offset)..."
   python3 "$PIPELINE/mac/local-write.py" "$desk_offset" "$excluded" "$LOCK/attempt.json" >> "$LOG" 2>&1 &
   worker_pid=$!
+  while kill -0 "$worker_pid" 2>/dev/null; do
+    if [ "$(date +%s)" -ge "$((DEADLINE - 35))" ]; then
+      OUTCOME='uncertain-deadline'
+      say 'Run deadline reached; terminating own worker, publication outcome uncertain: no replay'
+      kill -TERM "$worker_pid" 2>/dev/null || true
+      for ((grace=0; grace<30; grace++)); do
+        kill -0 "$worker_pid" 2>/dev/null || break
+        sleep 1
+      done
+      if kill -0 "$worker_pid" 2>/dev/null; then
+        say 'Worker cleanup grace expired; owned services may require reconciliation after force-stop'
+        kill -KILL "$worker_pid" 2>/dev/null || true
+      fi
+      wait "$worker_pid" 2>/dev/null || true
+      worker_pid=""
+      exit 1
+    fi
+    sleep 1
+  done
   status=0
   wait "$worker_pid" || status=$?
   worker_pid=""
   # Startup, HTTP and uncertain infrastructure errors must not be replayed.
-  if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then exit "$status"; fi
-  excluded=$(python3 - "$LOCK/attempt.json" "$excluded" "$status" <<'PY'
+  if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then
+    OUTCOME='uncertain-worker-failure'
+    say 'Worker infrastructure/publication outcome is uncertain; stopping without replay'
+    exit "$status"
+  fi
+  OUTCOME='uncertain-receipt'
+  receipt=$(python3 - "$LOCK/attempt.json" "$excluded" "$status" <<'PY'
 import json, sys
 result = json.load(open(sys.argv[1]))
 assert result.get('ok') is True, 'Invalid write receipt'
-assert (int(result.get('written', 0)) > 0) == (sys.argv[3] == '0'), 'Worker status/receipt mismatch'
+written = result.get('written')
+assert type(written) is int and 0 <= written <= 1, 'One-story worker publication count invalid'
+assert (written > 0) == (sys.argv[3] == '0'), 'Worker status/receipt mismatch'
+items = result.get('results')
+assert isinstance(items, list), 'Missing candidate receipts'
+assert sum(item.get('status') == 'published' for item in items) == written, 'Publication receipt count mismatch'
 ids = [x for x in sys.argv[2].split(',') if x]
-for item in result.get('results', []):
+for item in items:
     candidate = str(item['id'])
     assert candidate.isdecimal() and int(candidate) > 0, 'Invalid candidate receipt'
     assert candidate not in ids, 'Worker reselected an attempted candidate'
     ids.append(candidate)
-print(','.join(ids))
+assert len(ids) <= 54, 'Candidate exclusion bound exceeded'
+print(','.join(ids), written, len(items), sep='|')
 PY
 )
-  if [ "$status" -eq 0 ]; then say "=== Website run completed (attempt $attempt/3) ==="; exit 0; fi
-  say "No article published on attempt $attempt/3; editorial/photo gates retained"
+  IFS='|' read -r excluded delta scanned_delta <<< "$receipt"
+  OUTCOME='running'
+  CONFIRMED=$((CONFIRMED + delta))
+  SCANNED=$((SCANNED + scanned_delta))
+  if [ "$CONFIRMED" -ge "$TARGET" ]; then
+    OUTCOME='target-met'
+    say "=== Website run completed: confirmed $CONFIRMED/$TARGET (attempt $attempt/$MAX_ATTEMPTS) ==="
+    exit 0
+  fi
+  say "Attempt $attempt/$MAX_ATTEMPTS finished; confirmed $CONFIRMED/$TARGET, editorial/photo gates retained"
 done
-say 'No article published after three distinct-candidate attempts'
+OUTCOME='zero-write'
+if [ "$CONFIRMED" -gt 0 ]; then OUTCOME='partial'; fi
+say "Batch target not met: confirmed $CONFIRMED/$TARGET after $ATTEMPTS distinct sequential attempts"
 exit 2

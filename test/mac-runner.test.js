@@ -10,7 +10,7 @@ function fixture(t, result = { ok: true, databaseFailures: [] }, workerExit = 0,
   for (const dir of ['pipeline/mac', 'pipeline/state', 'news-portal', 'bin']) mkdirSync(join(root, dir), { recursive: true })
   copyFileSync('mac/runner.sh', join(root, 'pipeline/mac/runner.sh'))
   writeFileSync(join(root, 'news-portal/.env.ingest'), 'INGEST_API_KEY="test-only"\n')
-  const exits = Array.isArray(workerExit) ? workerExit : [workerExit, workerExit, workerExit]
+  const exits = Array.isArray(workerExit) ? workerExit : Array(6).fill(workerExit)
   writeFileSync(join(root, 'pipeline/mac/local-write.py'), `import json, os, pathlib, sys
 assert os.environ['INGEST_API_KEY'] == 'test-only'
 assert 0 <= int(sys.argv[1]) < 13
@@ -23,7 +23,7 @@ assert sys.argv[2] == ','.join(str(100 + n) for n in range(i)), 'prior candidate
 history.append(int(sys.argv[1]))
 called.write_text(json.dumps(history))
 status = ${JSON.stringify(exits)}[i]
-result = {'ok':True,'written':1 if status == 0 else 0,'results':[{'id':100+i}]}
+result = {'ok':True,'written':1 if status == 0 else 0,'results':[{'id':100+i,'status':'published' if status == 0 else 'rejected'}]}
 pathlib.Path(sys.argv[3]).write_text(json.dumps(result))
 sys.exit(status)
 `)
@@ -43,8 +43,8 @@ else:
     payload = json.loads(${JSON.stringify(JSON.stringify(result))})
 pathlib.Path(args[args.index('-o') + 1]).write_text(json.dumps(payload))
 `, { mode: 0o755 })
-  const run = () => spawnSync('bash', [join(root, 'pipeline/mac/runner.sh')], { env: { ...process.env, PATH: join(root, 'bin') + ':' + process.env.PATH }, encoding: 'utf8' })
-  return { root, run, called: () => existsSync(join(root, 'pipeline/mac/called')), attempts: () => JSON.parse(readFileSync(join(root, 'pipeline/mac/called'), 'utf8')), calls: () => readFileSync(join(root, 'bin/curl-calls'), 'utf8').trim().split('\n') }
+  const run = (extraEnv = {}) => spawnSync('bash', [join(root, 'pipeline/mac/runner.sh')], { env: { ...process.env, NEWS_BATCH_TARGET: '1', ...extraEnv, PATH: join(root, 'bin') + ':' + process.env.PATH }, encoding: 'utf8' })
+  return { root, run, summary: () => JSON.parse(readFileSync(join(root, 'pipeline/state/mac-batch-result.json'), 'utf8')), called: () => existsSync(join(root, 'pipeline/mac/called')), attempts: () => JSON.parse(readFileSync(join(root, 'pipeline/mac/called'), 'utf8')), calls: () => readFileSync(join(root, 'bin/curl-calls'), 'utf8').trim().split('\n') }
 }
 
 test('Mac runner authenticates ingest then preparation before invoking the local worker', t => {
@@ -123,4 +123,111 @@ test('Mac runner fails closed on invalid or side-effecting preparation receipts'
     assert.match(readFileSync(join(f.root, 'pipeline/state/mac-runner.log'), 'utf8'), /Preparation receipt invalid; writer not started/)
     assert.equal(existsSync(join(f.root, 'pipeline/state/mac-runner.lock')), false)
   }
+})
+
+
+function fakeClock(f, value, afterFirstWorker = false) {
+  writeFileSync(join(f.root, 'bin/date'), `#!/usr/bin/env python3
+import os, pathlib, sys
+started = pathlib.Path(__file__).with_name('clock-started')
+called = pathlib.Path(__file__).resolve().parents[1] / 'pipeline/mac/called'
+if sys.argv[1:] == ['+%s']:
+    if not started.exists():
+        started.write_text('1')
+        print(0)
+    elif ${afterFirstWorker ? 'True' : 'False'} and not called.exists(): print(1)
+    else: print(${value})
+else: os.execv('/bin/date', ['/bin/date', *sys.argv[1:]])
+`, {mode:0o755})
+}
+
+test('batch target accepts only explicit 1 or 2 and invalid values never call services', t => {
+  for (const target of ['', '0','3','02','2.0','invalid']) {
+    const f=fixture(t)
+    assert.notEqual(f.run({NEWS_BATCH_TARGET:target}).status,0)
+    assert.equal(f.called(),false)
+    assert.equal(f.summary().outcome,'invalid-target')
+    assert.equal(existsSync(join(f.root,'bin/curl-calls')),false)
+    assert.equal(existsSync(join(f.root,'pipeline/state/mac-runner.lock')),false)
+  }
+})
+
+test('target two accumulates two confirmed distinct sequential publications', t => {
+  const f=fixture(t,{ok:true},[0,0,0,0,0,0])
+  const r=f.run({NEWS_BATCH_TARGET:'2'})
+  assert.equal(r.status,0,r.stderr)
+  assert.equal(f.attempts().length,2)
+  assert.deepEqual(f.summary(),{target:2,confirmedWritten:2,attempts:2,scanned:2,outcome:'target-met',exitCode:0,targetMet:true,unconfirmedOutcome:false})
+  assert.equal(existsSync(join(f.root,'pipeline/state/mac-runner.lock')),false)
+})
+
+test('target two reports a partial batch after six bounded distinct attempts', t => {
+  const f=fixture(t,{ok:true},[0,2,2,2,2,2])
+  assert.equal(f.run({NEWS_BATCH_TARGET:'2'}).status,2)
+  assert.equal(f.attempts().length,6)
+  assert.equal(f.summary().confirmedWritten,1)
+  assert.equal(f.summary().outcome,'partial')
+  assert.equal(f.summary().targetMet,false)
+})
+
+test('target two reports zero writes rather than success after six attempts', t => {
+  const f=fixture(t,{ok:true},2)
+  assert.equal(f.run({NEWS_BATCH_TARGET:'2'}).status,2)
+  assert.equal(f.attempts().length,6)
+  assert.equal(f.summary().confirmedWritten,0)
+  assert.equal(f.summary().outcome,'zero-write')
+})
+
+test('target two stops immediately after infrastructure failure and retains prior confirmation', t => {
+  const f=fixture(t,{ok:true},[0,1,0,0,0,0])
+  assert.equal(f.run({NEWS_BATCH_TARGET:'2'}).status,1)
+  assert.equal(f.attempts().length,2)
+  assert.equal(f.summary().confirmedWritten,1)
+  assert.equal(f.summary().unconfirmedOutcome,true)
+  assert.equal(f.summary().targetMet,false)
+})
+
+test('deadline does not start a full worker without 800 seconds of remaining run budget', t => {
+  const f=fixture(t)
+  fakeClock(f,1900)
+  assert.equal(f.run({NEWS_BATCH_TARGET:'2'}).status,2)
+  assert.equal(f.called(),false)
+  assert.equal(f.summary().attempts,0)
+  assert.equal(f.summary().outcome,'deadline-zero')
+  assert.equal(existsSync(join(f.root,'pipeline/state/mac-runner.lock')),false)
+})
+
+test('deadline preserves a confirmed partial batch without starting another generation', t => {
+  const f=fixture(t)
+  fakeClock(f,1900,true)
+  assert.equal(f.run({NEWS_BATCH_TARGET:'2'}).status,2)
+  assert.equal(f.attempts().length,1)
+  assert.equal(f.summary().confirmedWritten,1)
+  assert.equal(f.summary().outcome,'deadline-partial')
+})
+
+test('hard deadline terminates only its in-flight worker and marks publication uncertain', t => {
+  const f=fixture(t)
+  const worker=join(f.root,'pipeline/mac/local-write.py')
+  writeFileSync(worker,readFileSync(worker,'utf8').replace('status = ', 'import time; time.sleep(10)\nstatus = '))
+  fakeClock(f,2640,true)
+  assert.equal(f.run({NEWS_BATCH_TARGET:'2'}).status,1)
+  assert.equal(f.attempts().length,1)
+  assert.equal(f.summary().outcome,'uncertain-deadline')
+  assert.equal(f.summary().unconfirmedOutcome,true)
+  assert.equal(existsSync(join(f.root,'pipeline/state/mac-runner.lock')),false)
+})
+
+
+test('batch keeps every scanned candidate excluded up to the 54-ID bound', t => {
+  const f=fixture(t,{ok:true},2)
+  const worker=join(f.root,'pipeline/mac/local-write.py')
+  const original=readFileSync(worker,'utf8')
+  const expanded=original.replace('str(100 + n) for n in range(i)', 'str(100 + n) for n in range(i*9)').replace("[{'id':100+i,'status':'published' if status == 0 else 'rejected'}]", "[{'id':100+i*9+n,'status':'rejected'} for n in range(9)]")
+  assert.notEqual(expanded,original)
+  writeFileSync(worker,expanded)
+  assert.equal(f.run({NEWS_BATCH_TARGET:'2'}).status,2)
+  assert.equal(f.attempts().length,6)
+  assert.equal(f.summary().scanned,54)
+  assert.equal(f.summary().outcome,'zero-write')
 })
