@@ -8,7 +8,7 @@ SITE = ROOT / "news-portal"
 offset = int(sys.argv[1]) if len(sys.argv) > 1 else 0
 assert 0 <= offset < 13, "desk offset must be 0..12"
 excluded = sys.argv[2] if len(sys.argv) > 2 else ""
-assert not excluded or (len(excluded.split(",")) <= 3 and all(x.isdecimal() and int(x) > 0 for x in excluded.split(","))), "invalid excluded candidate IDs"
+assert not excluded or (len(excluded.split(",")) <= 54 and all(x.isdecimal() and int(x) > 0 for x in excluded.split(","))), "invalid excluded candidate IDs"
 result_path = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else BENCH / "local-write-result.json"
 for port in (18765, 18766):
     with socket.socket() as s:
