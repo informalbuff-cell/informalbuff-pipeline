@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, readFileSync, exis
 import { resolve, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-function fixture(t, result = { ok: true, databaseFailures: [] }, workerExit = 0) {
+function fixture(t, result = { ok: true, databaseFailures: [] }, workerExit = 0, preparation = { ok: true, modelCalls: 0, published: 0, scanned: 0, ready: 0, results: [] }, preparationExit = 0) {
   const root = mkdtempSync(resolve('state/runner-test-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const dir of ['pipeline/mac', 'pipeline/state', 'news-portal', 'bin']) mkdirSync(join(root, dir), { recursive: true })
@@ -14,6 +14,8 @@ function fixture(t, result = { ok: true, databaseFailures: [] }, workerExit = 0)
   writeFileSync(join(root, 'pipeline/mac/local-write.py'), `import json, os, pathlib, sys
 assert os.environ['INGEST_API_KEY'] == 'test-only'
 assert 0 <= int(sys.argv[1]) < 13
+calls = pathlib.Path(__file__).resolve().parents[2] / 'bin/curl-calls'
+assert calls.read_text().splitlines() == ['https://informalbuff.vercel.app/api/cron/ingest', 'https://informalbuff.vercel.app/api/cron/prepare'], 'ingest/prepare must precede model'
 called = pathlib.Path(__file__).with_name('called')
 history = json.loads(called.read_text()) if called.exists() else []
 i = len(history)
@@ -25,17 +27,34 @@ result = {'ok':True,'written':1 if status == 0 else 0,'results':[{'id':100+i}]}
 pathlib.Path(sys.argv[3]).write_text(json.dumps(result))
 sys.exit(status)
 `)
-  writeFileSync(join(root, 'bin/curl'), '#!/bin/bash\nwhile [ "$1" != "-o" ]; do shift; done\nprintf \'%s\' \'' + JSON.stringify(result) + '\' > "$2"\n', { mode: 0o755 })
+  writeFileSync(join(root, 'bin/curl'), `#!/usr/bin/env python3
+import json, pathlib, sys
+args = sys.argv[1:]
+assert args[args.index('-H') + 1] == 'x-ingest-key: test-only'
+url = args[-1]
+calls = pathlib.Path(__file__).with_name('curl-calls')
+with calls.open('a') as log: log.write(url + '\\n')
+if url.endswith('/prepare'):
+    assert args[args.index('--max-time') + 1] == '150'
+    if ${preparationExit}: sys.exit(${preparationExit})
+    payload = json.loads(${JSON.stringify(JSON.stringify(preparation))})
+else:
+    assert url.endswith('/ingest')
+    payload = json.loads(${JSON.stringify(JSON.stringify(result))})
+pathlib.Path(args[args.index('-o') + 1]).write_text(json.dumps(payload))
+`, { mode: 0o755 })
   const run = () => spawnSync('bash', [join(root, 'pipeline/mac/runner.sh')], { env: { ...process.env, PATH: join(root, 'bin') + ':' + process.env.PATH }, encoding: 'utf8' })
-  return { root, run, called: () => existsSync(join(root, 'pipeline/mac/called')), attempts: () => JSON.parse(readFileSync(join(root, 'pipeline/mac/called'), 'utf8')) }
+  return { root, run, called: () => existsSync(join(root, 'pipeline/mac/called')), attempts: () => JSON.parse(readFileSync(join(root, 'pipeline/mac/called'), 'utf8')), calls: () => readFileSync(join(root, 'bin/curl-calls'), 'utf8').trim().split('\n') }
 }
 
-test('Mac runner sweeps then invokes only the local worker with exported credentials', t => {
+test('Mac runner authenticates ingest then preparation before invoking the local worker', t => {
   const f = fixture(t)
   const r = f.run()
   assert.equal(r.status, 0, r.stderr)
   assert.ok(f.called())
   assert.equal(f.attempts().length, 1)
+  assert.deepEqual(f.calls().map(url => url.split('/').pop()), ['ingest', 'prepare'])
+  assert.match(readFileSync(join(f.root, 'pipeline/state/mac-runner.log'), 'utf8'), /READY count is not a publication/)
   assert.equal(existsSync(join(f.root, 'pipeline/state/mac-runner.lock')), false)
 })
 test('Mac runner refuses overlap without removing the existing lock', t => {
@@ -83,4 +102,25 @@ test('Mac runner does not claim success from exit zero with a zero-write receipt
   writeFileSync(worker, readFileSync(worker, 'utf8').replace("'written':1 if status == 0 else 0", "'written':0"))
   assert.notEqual(f.run().status, 0)
   assert.equal(f.attempts().length, 1)
+})
+
+
+test('Mac runner does not start a model after preparation HTTP/auth failure', t => {
+  const f = fixture(t, {ok:true}, 0, {}, 22)
+  assert.notEqual(f.run().status, 0)
+  assert.equal(f.called(), false)
+  assert.deepEqual(f.calls().map(url => url.split('/').pop()), ['ingest', 'prepare'])
+  assert.match(readFileSync(join(f.root, 'pipeline/state/mac-runner.log'), 'utf8'), /Preparation HTTP request failed; writer not started/)
+  assert.equal(existsSync(join(f.root, 'pipeline/state/mac-runner.lock')), false)
+})
+
+test('Mac runner fails closed on invalid or side-effecting preparation receipts', t => {
+  const valid = {ok:true,modelCalls:0,published:0,scanned:0,ready:0,results:[]}
+  for (const patch of [{ok:false,error:'unauthorized'},{modelCalls:1},{published:1},{scanned:4},{ready:1},{results:[{}]},{modelCalls:null}]) {
+    const f = fixture(t, {ok:true}, 0, {...valid,...patch})
+    assert.notEqual(f.run().status, 0)
+    assert.equal(f.called(), false)
+    assert.match(readFileSync(join(f.root, 'pipeline/state/mac-runner.log'), 'utf8'), /Preparation receipt invalid; writer not started/)
+    assert.equal(existsSync(join(f.root, 'pipeline/state/mac-runner.lock')), false)
+  }
 })
