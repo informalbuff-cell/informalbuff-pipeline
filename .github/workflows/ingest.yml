@@ -87,18 +87,8 @@ jobs:
       # approval and source-photo backfills are disabled by the site; never call
       # them here or substitute an unreviewed mutation to increase output.
 
-      # Older stories were written from the wire teaser alone. Upgrade two an
-      # hour with the full-story writer until the archive matches the new standard.
-      # One story per request: a batch of two can pass the function's time
-      # limit and the connection drops with no result.
-      - name: Upgrade three thin articles
-        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
-        run: |
-          for i in 1 2 3; do
-            curl -s --max-time 90 -X POST \
-              -H "x-ingest-key: $INGEST_API_KEY" \
-              "$SITE_URL/api/admin/rewrite?batch=1" | head -c 300; echo
-          done
+      # Automatic legacy rewrites also remain disabled: they do not atomically
+      # refresh source evidence and illustration provenance with changed text.
 
       - name: Push editions (manual dry-run)
         if: github.event_name == 'workflow_dispatch' && github.event.inputs.slot_recovery != 'true'
