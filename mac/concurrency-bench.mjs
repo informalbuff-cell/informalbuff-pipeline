@@ -16,7 +16,7 @@ let active=0,peak=0
 // A hard network boundary: no source fetching, DB, uploads or publication routes.
 globalThis.fetch=async(url,init)=>{
  if(String(url)!==base+'/chat/completions')throw Error('benchmark blocks non-inference network')
- const request=JSON.parse(init.body),phase=request.messages?.[0]?.content?.includes('Audit the draft')?'source-review':'writer'
+ const request=JSON.parse(init.body),phase=request.response_format?.json_schema?.name==='complete_source_audit' || /Audit (?:the draft|EVERY assertion)/.test(request.messages?.[0]?.content||'')?'source-review':'writer'
  const started=performance.now();active++;peak=Math.max(peak,active)
  try {const response=await original(url,init), data=await response.clone().json();calls.push({phase,seconds:(performance.now()-started)/1000,status:response.status,model:data.model,usage:data.usage??null});return response}finally{active--}
 }
