@@ -35,4 +35,5 @@ else await Promise.all(fixtures.map(run))
 const result={concurrency,elapsedSeconds:(performance.now()-started)/1000,peakInFlight:peak,calls,results,nonpublishing:true}
 fs.writeFileSync(output,JSON.stringify(result,null,2))
 console.log(JSON.stringify({concurrency,elapsedSeconds:result.elapsedSeconds,peakInFlight:peak,passed:results.filter(x=>x.gate?.pass).length}))
-if(results.some(x=>x.error))process.exitCode=2
+// A timed result with rejected drafts is not a passing throughput baseline.
+if(results.length!==fixtures.length || results.some(x=>x.gate?.pass!==true))process.exitCode=2

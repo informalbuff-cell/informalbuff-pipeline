@@ -46,3 +46,8 @@ test('benchmark pins existing safety limits and blocks publication network paths
 })
 
 test('benchmark checkpoints each settled fixture and identifies targeted correction costs',()=>{const s=readFileSync('mac/concurrency-bench.mjs','utf8');assert.ok(s.includes('finally{checkpoint()}'));assert.ok(s.includes("?'factual-correction':'writer'"));assert.ok(s.includes('complete:results.length===fixtures.length'))})
+
+test('failing editorial gates prevent moving to the concurrent round',()=>{
+ const driver=readFileSync('mac/concurrency-bench.mjs','utf8')
+ assert.ok(driver.includes('results.some(x=>x.gate?.pass!==true))process.exitCode=2'))
+})
