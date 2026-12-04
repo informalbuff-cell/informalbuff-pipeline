@@ -152,11 +152,12 @@ test('batch target accepts only explicit 1 or 2 and invalid values never call se
   }
 })
 
-test('target two accumulates two confirmed distinct sequential publications', t => {
+test('default target accumulates two confirmed distinct sequential publications', t => {
   const f=fixture(t,{ok:true},[0,0,0,0,0,0])
-  const r=f.run({NEWS_BATCH_TARGET:'2'})
+  const r=f.run({NEWS_BATCH_TARGET:undefined})
   assert.equal(r.status,0,r.stderr)
   assert.equal(f.attempts().length,2)
+  assert.equal(f.summary().target,2)
   assert.equal(f.summary().targetMet,true)
   assert.equal(f.summary().confirmedWritten,2)
   assert.equal(f.summary().modelAttempts,2)

@@ -16,7 +16,9 @@ One separately measured successful article required about 208.5 seconds for two 
 
 The ready queue often reports zero ready stories; preparation can reduce wasted model time only when source and reviewed media are actually available. API-discovered bodies and thumbnails do not supply republication/photo permission. Do not compensate by weakening gates or silently choosing another provider/model.
 
-## Existing bounded two-article pilot
+## Bounded two-article batches
+
+On Dec 4 the live pilot confirmed 2/2 in 453 seconds, including a failed attempt. Both production article URLs returned 200. The default now uses the same two-article path without a scheduler or social change. This is not one article per minute.
 
 From the workspace root, only after the current natural run exits:
 
@@ -26,7 +28,7 @@ NEWS_BATCH_TARGET=2 /bin/bash pipeline/mac/runner.sh
 
 The worker's atomic singleton directory prevents overlap and intentionally refuses a stale lock. Never remove a lock without reconciling its recorded owner. This command does not edit scheduling, set a recurring target, or publish social editions.
 
-The runner permits only explicit target `1` or `2` (default `1`), up to three distinct sequential attempts per target article, a 44.5-minute run budget and at least 800 seconds reserved before another worker starts. It accumulates only validated published receipts, carries every attempted candidate forward, and stops immediately on infrastructure/uncertain-publication outcomes. The model's existing 680-second resource guard and startup/pressure/swap checks are unchanged. Services are still started and stopped for each attempt; warm reuse is deferred pending measurements rather than extending guard lifetime.
+The runner permits only explicit target `1` or `2` (default `2`; set `NEWS_BATCH_TARGET=1` to roll back), up to three distinct sequential attempts per target article, a 44.5-minute run budget and at least 800 seconds reserved before another worker starts. It accumulates only validated published receipts, carries every attempted candidate forward, and stops immediately on infrastructure/uncertain-publication outcomes. The model's existing 680-second resource guard and startup/pressure/swap checks are unchanged. Services are still started and stopped for each attempt; warm reuse is deferred pending measurements rather than extending guard lifetime.
 
 Read `state/mac-batch-result.json` and exact logs; `confirmedWritten=2`, `targetMet=true` and `unconfirmedOutcome=false` are batch receipt proof, not editorial or image-rights approval. Verify both live URLs and source/media quality separately. A partial/zero-write/deadline outcome must remain partial, not be replayed blindly or reported as 2/2. Do not set the regular target higher until measured repeated pilots justify it.
 
@@ -38,4 +40,4 @@ The 20:58, 21:59 and 23:01 natural runs each examined 21 candidate receipts, pub
 
 The batch summary now persists start/end epochs, elapsed seconds and aggregate `modelAttempts`/`noModelAttempts`, also printed to the existing log. A model attempt is an article-generation attempt, not a count of underlying generation/audit HTTP requests or token consumption. Invalid telemetry stops without replay; no model, scheduler or target changes are implied.
 
-The current local request explicitly asks for `limit=1&perDesk=1`; its wrapper default stops after one confirmed article. Historical workflow commit `91d8f1d` requested six sequential one-story calls per hour because multi-story calls had timed out. The repository's `limit=10` bundle endpoints select existing articles for social posts; they do not prove ten articles were generated at once. An earlier ten-write receipt was not located in this audit.
+The current local request explicitly asks for `limit=1&perDesk=1`; its wrapper previously stopped after one confirmed article. Historical workflow commit `91d8f1d` requested six sequential one-story calls per hour because multi-story calls had timed out. The repository's `limit=10` bundle endpoints select existing articles for social posts; they do not prove ten articles were generated at once. An earlier ten-write receipt was not located in this audit.

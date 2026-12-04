@@ -55,8 +55,8 @@ stop() {
   exit 143
 }
 trap stop INT TERM
-case "${NEWS_BATCH_TARGET-1}" in
-  1|2) TARGET="${NEWS_BATCH_TARGET-1}" ;;
+case "${NEWS_BATCH_TARGET-2}" in
+  1|2) TARGET="${NEWS_BATCH_TARGET-2}" ;;
   *) OUTCOME='invalid-target'; say 'Invalid NEWS_BATCH_TARGET; only 1 or 2 is supported'; exit 1 ;;
 esac
 MAX_ATTEMPTS=$((TARGET * 3))
