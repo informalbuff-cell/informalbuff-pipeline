@@ -16,17 +16,19 @@ let active=0,peak=0
 // A hard network boundary: no source fetching, DB, uploads or publication routes.
 globalThis.fetch=async(url,init)=>{
  if(String(url)!==base+'/chat/completions')throw Error('benchmark blocks non-inference network')
- const request=JSON.parse(init.body),phase=request.response_format?.json_schema?.name==='complete_source_audit' || /Audit (?:the draft|EVERY assertion)/.test(request.messages?.[0]?.content||'')?'source-review':'writer'
+ const request=JSON.parse(init.body),phase=request.response_format?.json_schema?.name==='complete_source_audit' || /Audit (?:the draft|EVERY assertion)/.test(request.messages?.[0]?.content||'')?'source-review':request.messages?.[1]?.content?.includes('\n\nFACTUAL_REPAIR:')?'factual-correction':'writer'
  const started=performance.now();active++;peak=Math.max(peak,active)
  try {const response=await original(url,init), data=await response.clone().json();calls.push({phase,seconds:(performance.now()-started)/1000,status:response.status,model:data.model,usage:data.usage??null});return response}finally{active--}
 }
 const {writeArticle}=await import(new URL('news-portal/src/lib/aiwriter.ts',root))
 const {gateDraft}=await import(new URL('news-portal/src/lib/gate.ts',root))
 const started=performance.now(),results=[]
+function checkpoint(){fs.writeFileSync(output,JSON.stringify({concurrency,elapsedSeconds:(performance.now()-started)/1000,peakInFlight:peak,calls,results,nonpublishing:true,complete:results.length===fixtures.length},null,2))}
 async function run(row){
  const begin=performance.now(),item={title:row.title,summary:'',source:'Saved source fixture',url:row.source_url,category:row.media.category,body:row.source_text}
  try {const draft=await writeArticle(item);results.push({slug:row.slug,seconds:(performance.now()-begin)/1000,draft,gate:gateDraft(draft,item,'original-illustration-fixture'),note:'No image rendered/uploaded. Gate image presence is a fixture; factual/length gates are real.'})}
  catch(error){results.push({slug:row.slug,seconds:(performance.now()-begin)/1000,error:String(error)})}
+ finally{checkpoint()}
 }
 if(concurrency===1)for(const row of fixtures)await run(row)
 else await Promise.all(fixtures.map(run))

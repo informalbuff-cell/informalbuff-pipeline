@@ -43,3 +43,5 @@ test('benchmark pins existing safety limits and blocks publication network paths
  assert.ok(driver.includes("AI_FALLBACK:''"))
  assert.equal(driver.includes('/api/cron/write'),false)
 })
+
+test('benchmark checkpoints each settled fixture and identifies targeted correction costs',()=>{const s=readFileSync('mac/concurrency-bench.mjs','utf8');assert.ok(s.includes('finally{checkpoint()}'));assert.ok(s.includes("?'factual-correction':'writer'"));assert.ok(s.includes('complete:results.length===fixtures.length'))})
