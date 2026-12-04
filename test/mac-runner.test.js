@@ -152,9 +152,9 @@ test('batch target accepts only explicit 1 or 2 and invalid values never call se
   }
 })
 
-test('default target accumulates two confirmed distinct sequential publications', t => {
+test('target two accumulates two confirmed distinct sequential publications', t => {
   const f=fixture(t,{ok:true},[0,0,0,0,0,0])
-  const r=f.run({NEWS_BATCH_TARGET:undefined})
+  const r=f.run({NEWS_BATCH_TARGET:'2'})
   assert.equal(r.status,0,r.stderr)
   assert.equal(f.attempts().length,2)
   assert.equal(f.summary().target,2)
@@ -258,4 +258,15 @@ test('invalid model-attempt telemetry stops without replay', t => {
     assert.equal(f.attempts().length,1)
     assert.equal(f.summary().unconfirmedOutcome,true)
   }
+})
+
+test('default publishes past two without a batch deadline, then stops after a full desk rotation without progress', t => {
+  const f=fixture(t,{ok:true},[0,0,0,...Array(13).fill(2)])
+  fakeClock(f,1900)
+  const r=f.run({NEWS_BATCH_TARGET:undefined})
+  assert.equal(r.status,0,r.stderr)
+  assert.equal(f.summary().target,0)
+  assert.equal(f.summary().confirmedWritten,3)
+  assert.equal(f.summary().attempts,16)
+  assert.equal(f.summary().outcome,'no-progress')
 })

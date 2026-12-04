@@ -18,7 +18,7 @@ The ready queue often reports zero ready stories; preparation can reduce wasted 
 
 ## Bounded two-article batches
 
-On Dec 4 the live pilot confirmed 2/2 in 453 seconds, including a failed attempt. Both production article URLs returned 200. The default now uses the same two-article path without a scheduler or social change. This is not one article per minute.
+On Dec 4 the live pilot confirmed 2/2 in 453 seconds, including a failed attempt. Both production article URLs returned 200. That pilot was bounded. The website now defaults to draining the queue without a publication quota or batch deadline; it stops after 13 consecutive no-write attempts (one desk rotation), or on an uncertain worker failure. It retains per-attempt time and memory guards, the latest 54 candidate exclusions, and the single-run lock. The hourly trigger is unchanged and cannot start a second writer while one is active. Set `NEWS_BATCH_TARGET=1` or `2` for a bounded rollback. This is not one article per minute.
 
 From the workspace root, only after the current natural run exits:
 
@@ -28,9 +28,9 @@ NEWS_BATCH_TARGET=2 /bin/bash pipeline/mac/runner.sh
 
 The worker's atomic singleton directory prevents overlap and intentionally refuses a stale lock. Never remove a lock without reconciling its recorded owner. This command does not edit scheduling, set a recurring target, or publish social editions.
 
-The runner permits only explicit target `1` or `2` (default `2`; set `NEWS_BATCH_TARGET=1` to roll back), up to three distinct sequential attempts per target article, a 44.5-minute run budget and at least 800 seconds reserved before another worker starts. It accumulates only validated published receipts, carries every attempted candidate forward, and stops immediately on infrastructure/uncertain-publication outcomes. The model's existing 680-second resource guard and startup/pressure/swap checks are unchanged. Services are still started and stopped for each attempt; warm reuse is deferred pending measurements rather than extending guard lifetime.
+The bounded runner modes accept target `1` or `2`, up to three distinct sequential attempts per target article, a 44.5-minute run budget and at least 800 seconds reserved before another worker starts. It accumulates only validated published receipts, carries every attempted candidate forward, and stops immediately on infrastructure/uncertain-publication outcomes. The model's existing 680-second resource guard and startup/pressure/swap checks are unchanged. Services are still started and stopped for each attempt; warm reuse is deferred pending measurements rather than extending guard lifetime.
 
-Read `state/mac-batch-result.json` and exact logs; `confirmedWritten=2`, `targetMet=true` and `unconfirmedOutcome=false` are batch receipt proof, not editorial or image-rights approval. Verify both live URLs and source/media quality separately. A partial/zero-write/deadline outcome must remain partial, not be replayed blindly or reported as 2/2. Do not set the regular target higher until measured repeated pilots justify it.
+Read `state/mac-batch-result.json` and exact logs; `confirmedWritten=2`, `targetMet=true` and `unconfirmedOutcome=false` are batch receipt proof, not editorial or image-rights approval. Verify both live URLs and source/media quality separately. A partial/zero-write/deadline outcome must remain partial, not be replayed blindly or reported as 2/2. Do not infer a sustained rate from a single batch.
 
 Tests: `node --test` covers receipt validation, preparation failures, six-attempt bounds, distinct candidates, partial/zero results, deadlines, interruption and no-replay behavior. `test/throughput-report.test.js` checks failed-run time and excludes unfinished/idle periods. No live model benchmark is performed by these tests.
 

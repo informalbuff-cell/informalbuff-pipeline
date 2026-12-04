@@ -55,11 +55,15 @@ stop() {
   exit 143
 }
 trap stop INT TERM
-case "${NEWS_BATCH_TARGET-2}" in
+case "${NEWS_BATCH_TARGET-drain}" in
+  drain) TARGET=0 ;;
   1|2) TARGET="${NEWS_BATCH_TARGET-2}" ;;
-  *) OUTCOME='invalid-target'; say 'Invalid NEWS_BATCH_TARGET; only 1 or 2 is supported'; exit 1 ;;
+  *) OUTCOME='invalid-target'; say 'Invalid NEWS_BATCH_TARGET; only drain, 1 or 2 is supported'; exit 1 ;;
 esac
 MAX_ATTEMPTS=$((TARGET * 3))
+misses=0
+label=${TARGET}
+if [ "$TARGET" -eq 0 ]; then label="drain"; fi
 say '=== Website run started ==='
 INGEST_API_KEY=$(python3 - "$ROOT/news-portal/.env.ingest" <<'PY'
 import pathlib, sys
@@ -102,9 +106,9 @@ say 'Preparation complete; READY count is not a publication or throughput receip
 # bounded distinct attempts, accumulating only confirmed publication receipts.
 offset=$(( $(date -u +%H | sed 's/^0//') % 13 ))
 excluded=""
-for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
+for ((attempt=1; TARGET==0 || attempt<=MAX_ATTEMPTS; attempt++)); do
   remaining=$((DEADLINE - $(date +%s)))
-  if [ "$remaining" -lt "$WORKER_BUDGET" ]; then
+  if [ "$TARGET" -gt 0 ] && [ "$remaining" -lt "$WORKER_BUDGET" ]; then
     OUTCOME='deadline-zero'
     if [ "$CONFIRMED" -gt 0 ]; then OUTCOME='deadline-partial'; fi
     say "Insufficient run budget for another full worker; confirmed $CONFIRMED/$TARGET, no new generation started"
@@ -112,11 +116,11 @@ for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
   fi
   desk_offset=$(( (offset + attempt - 1) % 13 ))
   ATTEMPTS=$attempt
-  say "Writing with local Gemma (attempt $attempt/$MAX_ATTEMPTS, target $TARGET, desk offset $desk_offset)..."
+  say "Writing with local Gemma (attempt $attempt, target $label, desk offset $desk_offset)..."
   python3 "$PIPELINE/mac/local-write.py" "$desk_offset" "$excluded" "$LOCK/attempt.json" >> "$LOG" 2>&1 &
   worker_pid=$!
   while kill -0 "$worker_pid" 2>/dev/null; do
-    if [ "$(date +%s)" -ge "$((DEADLINE - 35))" ]; then
+    if [ "$TARGET" -gt 0 ] && [ "$(date +%s)" -ge "$((DEADLINE - 35))" ]; then
       OUTCOME='uncertain-deadline'
       say 'Run deadline reached; terminating own worker, publication outcome uncertain: no replay'
       kill -TERM "$worker_pid" 2>/dev/null || true
@@ -144,7 +148,7 @@ for ((attempt=1; attempt<=MAX_ATTEMPTS; attempt++)); do
     exit "$status"
   fi
   OUTCOME='uncertain-receipt'
-  receipt=$(python3 - "$LOCK/attempt.json" "$excluded" "$status" <<'PY'
+  receipt=$(python3 - "$LOCK/attempt.json" "$excluded" "$status" "$TARGET" <<'PY'
 import json, sys
 result = json.load(open(sys.argv[1]))
 assert result.get('ok') is True, 'Invalid write receipt'
@@ -162,8 +166,9 @@ for item in items:
     assert candidate.isdecimal() and int(candidate) > 0, 'Invalid candidate receipt'
     assert candidate not in ids, 'Worker reselected an attempted candidate'
     ids.append(candidate)
-assert len(ids) <= 54, 'Candidate exclusion bound exceeded'
-print(','.join(ids), written, len(items), model_attempts, sep='|')
+# The write route accepts at most 54 exclusions; published IDs are also retired by the database.
+if sys.argv[4] != '0': assert len(ids) <= 54, 'Candidate exclusion bound exceeded'
+print(','.join(ids[-54:]), written, len(items), model_attempts, sep='|')
 PY
 )
   IFS='|' read -r excluded delta scanned_delta model_delta <<< "$receipt"
@@ -171,12 +176,23 @@ PY
   CONFIRMED=$((CONFIRMED + delta))
   SCANNED=$((SCANNED + scanned_delta))
   MODEL_ATTEMPTS=$((MODEL_ATTEMPTS + model_delta))
-  if [ "$CONFIRMED" -ge "$TARGET" ]; then
+  if [ "$TARGET" -eq 0 ]; then
+    if [ "$delta" -gt 0 ]; then misses=0; else misses=$((misses + 1)); fi
+    # One full desk rotation without a publication is enough; don't spin on rejects.
+    if [ "$misses" -ge 13 ]; then
+      OUTCOME='no-progress'
+      if [ "$CONFIRMED" -gt 0 ]; then
+        say "Queue run finished: $CONFIRMED confirmed; no publication across the last 13 desk turns"
+        exit 0
+      fi
+      exit 2
+    fi
+  elif [ "$CONFIRMED" -ge "$TARGET" ]; then
     OUTCOME='target-met'
     say "=== Website run completed: confirmed $CONFIRMED/$TARGET (attempt $attempt/$MAX_ATTEMPTS) ==="
     exit 0
   fi
-  say "Attempt $attempt/$MAX_ATTEMPTS finished; confirmed $CONFIRMED/$TARGET, editorial/photo gates retained"
+  say "Attempt $attempt finished; confirmed $CONFIRMED (mode $label), editorial/photo gates retained"
 done
 OUTCOME='zero-write'
 if [ "$CONFIRMED" -gt 0 ]; then OUTCOME='partial'; fi
