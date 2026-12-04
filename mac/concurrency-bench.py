@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Explicit nonpublishing A/B. Never relax guards, overlap website work or change cadence."""
 import argparse, datetime, json, os, pathlib, signal, socket, subprocess, time
+from model_readiness import inference_ready
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 BENCH=ROOT/'local-news-bench'
 LOCK=ROOT/'pipeline/state/mac-runner.lock'
@@ -46,7 +47,8 @@ def main():
                 while time.monotonic()<until:
                     if server.poll() is not None:raise RuntimeError('guard/server startup failed; do not run next round')
                     try:
-                        with urllib.request.urlopen('http://127.0.0.1:18767/v1/models',timeout=1) as response:ready=response.status==200
+                        with urllib.request.urlopen('http://127.0.0.1:18767/health',timeout=1) as response:
+                            ready=response.status==200 and inference_ready(json.load(response),str(BENCH/'gemma-26b-offloaded'))
                     except Exception:pass
                     if ready:break
                     time.sleep(1)

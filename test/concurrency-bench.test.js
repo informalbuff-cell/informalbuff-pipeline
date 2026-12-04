@@ -11,7 +11,8 @@ test('nonpublishing benchmark validates saved fixtures without starting models',
  assert.ok(rows.every(x=>x.sourceChars>0&&x.sourceChars<=6000))
 })
 test('benchmark refuses short windows, occupied locks and ports without inference',()=>{
- const python=`import datetime, importlib.util, unittest.mock as m
+ const python=`import datetime, importlib.util, unittest.mock as m, sys
+sys.path.insert(0,"mac")
 spec=importlib.util.spec_from_file_location('bench','mac/concurrency-bench.py');b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
 now=datetime.datetime(2026,12,4,tzinfo=datetime.timezone.utc)
 with m.patch.object(b,'LOCK') as lock, m.patch.object(b.socket,'socket') as socket:

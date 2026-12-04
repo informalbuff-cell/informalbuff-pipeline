@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One bounded local Gemma write into the existing cloud article database."""
 import datetime, json, os, pathlib, signal, socket, subprocess, sys, time, urllib.request
+from model_readiness import inference_ready
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BENCH = ROOT / "local-news-bench"
@@ -31,20 +32,20 @@ def start(args, cwd, name):
     p = subprocess.Popen(args, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     jobs.append(p)
     return p
-def ready(url):
+def ready(url, model=False):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if any(p.poll() is not None for p in jobs): raise RuntimeError("worker exited during startup; inspect local worker logs")
         try:
             with urllib.request.urlopen(url, timeout=2) as r:
-                if r.status == 200: return
+                if r.status == 200 and (not model or inference_ready(json.load(r), env["AI_MODEL"])): return
         except Exception: time.sleep(1)
     raise RuntimeError("worker readiness timed out")
 try:
     start([str(BENCH / ".venv/bin/python"), "-u", "guard.py", "nice", "-n", "15", str(BENCH / ".venv/bin/python"), "-c",
         "import mlx.core as mx; mx.set_cache_limit(512*1024**2); from mlx_vlm.server import main; main()",
         "--host", "127.0.0.1", "--port", "18765", "--model", env["AI_MODEL"], "--expert-cache-gb", "2", "--prefill-step-size", "128"], BENCH, "local-write-model.log")
-    ready("http://127.0.0.1:18765/v1/models")
+    ready("http://127.0.0.1:18765/health", model=True)
     start([str(SITE / "node_modules/.bin/next"), "dev", "--hostname", "127.0.0.1", "--port", "18766"], SITE, "local-write-site.log")
     # Avoid rendering the homepage/database just to check readiness.
     ready("http://127.0.0.1:18766/robots.txt")
