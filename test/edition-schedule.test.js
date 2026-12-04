@@ -44,6 +44,7 @@ test('hourly workflow uses guarded writing without legacy publication or photo m
   assert.equal(workflow.includes('/api/admin/backfill-images'), false)
   assert.equal(workflow.includes('/api/cron/publish'), false)
   assert.equal(workflow.includes('/api/admin/rewrite'), false)
+  assert.match(workflow, /name: Write stories[^\n]*\n\s+if:[^\n]*vars\.CLOUD_WRITER_ENABLED == 'true'/)
   assert.ok(workflow.includes('/api/cron/write?limit=1&perDesk=1&deskOffset=$offset'))
   assert.ok(workflow.includes('node src/check-write-result.js write.json'))
   assert.ok(workflow.includes('node src/push-dedicated.js'))

@@ -2,7 +2,7 @@
 
 Automated news publishing for [informalbuff.vercel.app](https://informalbuff.vercel.app). The public website and article database stay in the cloud; scheduled collection, article writing and the social worker run through GitHub Actions. This pipeline uses its existing Remotion renderer—no Postiz or OpenMontage.
 
-The existing Mac launchd job `ai.informalbuff.pipeline` invokes `mac/runner.sh` every 3,600 seconds for website collection and local Gemma writing. GitHub Actions remains the sole owner of social editions. A configured schedule is not proof of a successful scheduled write. The public site and article data remain on Vercel/Neon, with article images on Cloudinary.
+The existing Mac launchd job `ai.informalbuff.pipeline` invokes `mac/runner.sh` every 3,600 seconds for website collection and local Gemma writing. GitHub Actions remains the sole owner of social editions. Its hourly collection remains active, but cloud article writes require the repository variable `CLOUD_WRITER_ENABLED=true`. Enable it only after verifying a working cloud model and pausing the local writer; the two must not compete for candidates. A configured schedule is not proof of a successful scheduled write. The public site and article data remain on Vercel/Neon, with article images on Cloudinary.
 
 ## How it works
 

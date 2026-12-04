@@ -3,7 +3,7 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.sl
 
 on:
   schedule:
-    # Hourly collection and bounded writing, plus four scheduled editions (IST: 05:30, 12:30, 17:30, 20:30).
+    # Hourly collection and optional cloud writing, plus four scheduled editions (IST: 05:30, 12:30, 17:30, 20:30).
     - cron: '5 * * * *'
     - cron: '0 0 * * *'
     - cron: '0 7 * * *'
@@ -53,7 +53,7 @@ jobs:
         with:
           node-version: '20'
 
-      # The hourly job sweeps feeds, then turns the best candidates into stories.
+      # Collection stays active even while the local runner owns website writing.
       - name: Sweep feeds
         if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
         run: |
@@ -63,8 +63,8 @@ jobs:
           head -c 500 sweep.json; echo
           test "$code" = "200"
 
-      - name: Write stories
-        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *'
+      - name: Write stories (verified cloud fallback only)
+        if: github.event_name == 'schedule' && github.event.schedule == '5 * * * *' && vars.CLOUD_WRITER_ENABLED == 'true'
         run: |
           # Six sequential one-story calls avoid the site's observed function
           # timeout on multi-story batches. Quality gates can publish fewer.
