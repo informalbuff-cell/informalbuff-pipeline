@@ -132,6 +132,7 @@ async function facebookWithMirror(story, images, caption, instagramResult, insta
 async function telegramAlbum(story, images, caption) {
   const slots = await claim(story, 'telegram')
   if (!slots.claimed) return { ok: slots.status === 'published', skipped: slots.status }
+  let uploadStarted = false
   try {
     const photos = await Promise.all(images.map(async (image, index) => {
       const response = await fetch(jpg(image), { signal: AbortSignal.timeout(20_000) })
@@ -150,8 +151,9 @@ async function telegramAlbum(story, images, caption) {
     photos.forEach((photo, index) => {
       form.set(`photo${index}`, new Blob([photo], { type: 'image/jpeg' }), `slide-${index + 1}.jpg`)
     })
+    uploadStarted = true
     const res = await fetch(`https://api.telegram.org/bot${telegram.token}/sendMediaGroup`, {
-      method: 'POST', body: form,
+      method: 'POST', body: form, signal: AbortSignal.timeout(60_000),
     })
     const data = await res.json()
     if (!data.ok) throw new PlatformError(`telegram: ${data.description || res.status}`)
@@ -159,7 +161,8 @@ async function telegramAlbum(story, images, caption) {
     if (!id) throw new Error('Telegram returned no message ID; reconcile before retrying')
     return await finish(story, 'telegram', id, true)
   } catch (e) {
-    return failed(story, 'telegram', e)
+    // Downloads cannot have published anything. Once the POST starts, do not replay network errors.
+    return failed(story, 'telegram', uploadStarted ? e : new PlatformError(`telegram album preparation: ${String(e).slice(0, 150)}`))
   }
 }
 
