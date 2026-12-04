@@ -18,7 +18,7 @@ globalThis.fetch=async(url,init)=>{
  if(String(url)!==base+'/chat/completions')throw Error('benchmark blocks non-inference network')
  const request=JSON.parse(init.body),phase=request.response_format?.json_schema?.name==='complete_source_audit' || /Audit (?:the draft|EVERY assertion)/.test(request.messages?.[0]?.content||'')?'source-review':request.messages?.[1]?.content?.includes('\n\nFACTUAL_REPAIR:')?'factual-correction':'writer'
  const started=performance.now();active++;peak=Math.max(peak,active)
- try {const response=await original(url,init), data=await response.clone().json();calls.push({phase,seconds:(performance.now()-started)/1000,status:response.status,model:data.model,usage:data.usage??null});return response}finally{active--}
+ try {const response=await original(url,init), data=await response.clone().json();calls.push({phase,seconds:(performance.now()-started)/1000,status:response.status,model:data.model,usage:data.usage??null,content:data.choices?.[0]?.message?.content??null,finishReason:data.choices?.[0]?.finish_reason??null});return response}finally{active--}
 }
 const {writeArticle}=await import(new URL('news-portal/src/lib/aiwriter.ts',root))
 const {gateDraft}=await import(new URL('news-portal/src/lib/gate.ts',root))
