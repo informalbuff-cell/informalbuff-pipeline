@@ -42,10 +42,21 @@ def ready(url, model=False):
         except Exception: time.sleep(1)
     raise RuntimeError("worker readiness timed out")
 try:
-    start([str(BENCH / ".venv/bin/python"), "-u", "guard.py", "nice", "-n", "15", str(BENCH / ".venv/bin/python"), "-c",
-        "import mlx.core as mx; mx.set_cache_limit(512*1024**2); from mlx_vlm.server import main; main()",
-        "--host", "127.0.0.1", "--port", "18765", "--model", env["AI_MODEL"], "--expert-cache-gb", "2", "--prefill-step-size", "128"], BENCH, "local-write-model.log")
-    ready("http://127.0.0.1:18765/health", model=True)
+    # Only retry startup: no article request has been sent yet. The replacement
+    # process runs the full memory/swap guard again.
+    for startup in range(2):
+        model = start([str(BENCH / ".venv/bin/python"), "-u", "guard.py", "nice", "-n", "15", str(BENCH / ".venv/bin/python"), "-c",
+            "import mlx.core as mx; mx.set_cache_limit(512*1024**2); from mlx_vlm.server import main; main()",
+            "--host", "127.0.0.1", "--port", "18765", "--model", env["AI_MODEL"], "--expert-cache-gb", "2", "--prefill-step-size", "128"], BENCH, "local-write-model.log")
+        try:
+            ready("http://127.0.0.1:18765/health", model=True)
+            break
+        except RuntimeError:
+            if startup or model.poll() is None:
+                raise
+            jobs.remove(model)
+            print("Gemma exited before any write request; cooling down for one guarded startup retry", flush=True)
+            time.sleep(12)
     start([str(SITE / "node_modules/.bin/next"), "dev", "--hostname", "127.0.0.1", "--port", "18766"], SITE, "local-write-site.log")
     # Avoid rendering the homepage/database just to check readiness.
     ready("http://127.0.0.1:18766/robots.txt")
