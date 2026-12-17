@@ -59,8 +59,8 @@ def kw_of(text: str, limit: int = 2) -> list[str]:
     stop = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "as", "at", "by", "with", "is", "are",
             "was", "were", "has", "have", "from", "that", "this", "its", "it", "be", "will", "after", "over"}
     words = [w for w in re.findall(r"[A-Za-z₹$][A-Za-z0-9'’\-]*|\d[\d,.]*%?", text) if w.lower() not in stop]
-    words.sort(key=lambda w: (-len(w), words.index(w)))
-    return words[:limit]
+    ranked = sorted(enumerate(words), key=lambda p: (-len(p[1]), p[0]))
+    return [w for _, w in ranked[:limit]]
 
 
 def build_beats(story: dict) -> list[dict]:
