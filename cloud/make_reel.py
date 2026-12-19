@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -49,29 +50,34 @@ def fetch_story(topic: str | None) -> dict:
     if not key:
         raise SystemExit("FREENEWSAPI_KEY missing")
     fallback = None
-    query_topics = [topic] if topic else ["world", "politics", "business"]
-    for query_topic in query_topics:
-        for offset in (0, 10):
-            q = {"language": "en", "offset": offset, "topic": query_topic}
-            url = "https://api.freenewsapi.io/v1/news?" + urllib.parse.urlencode(q)
-            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "X-Api-Key": key})
-            try:
-                data = json.load(urllib.request.urlopen(req, timeout=45)).get("data", [])
-            except Exception:
+    query_topic = topic or "world"
+    q = {"language": "en", "offset": 0, "topic": query_topic}
+    url = "https://api.freenewsapi.io/v1/news?" + urllib.parse.urlencode(q)
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "X-Api-Key": key})
+    data = []
+    for attempt in range(3):
+        try:
+            data = json.load(urllib.request.urlopen(req, timeout=45)).get("data", [])
+            break
+        except urllib.error.HTTPError as e:
+            print(f"news API HTTP {e.code} (attempt {attempt+1}/3)")
+            if e.code == 429 and attempt < 2:
+                time.sleep(8 * (attempt + 1))
                 continue
-            for it in data:
-                title = (it.get("title") or "").strip()
-                if not title:
-                    continue
-                pub = it.get("publisher")
-                pub_name = (pub.get("name") if isinstance(pub, dict) else pub) or ""
-                if not topic and (SPORT_RE.search(title) or any(x in pub_name.lower() for x in SPORT_PUBLISHERS)):
-                    continue
-                story = {"uuid": it["uuid"], "title": title, "publisher": pub_name,
-                         "incipit": (it.get("incipit") or "").strip(), "image": it.get("image")}
-                if it.get("image"):
-                    return story
-                fallback = fallback or story
+            raise SystemExit(f"news API unavailable: HTTP {e.code}")
+    for it in data:
+        title = (it.get("title") or "").strip()
+        if not title:
+            continue
+        pub = it.get("publisher")
+        pub_name = (pub.get("name") if isinstance(pub, dict) else pub) or ""
+        if not topic and (SPORT_RE.search(title) or any(x in pub_name.lower() for x in SPORT_PUBLISHERS)):
+            continue
+        story = {"uuid": it["uuid"], "title": title, "publisher": pub_name,
+                 "incipit": (it.get("incipit") or "").strip(), "image": it.get("image")}
+        if it.get("image"):
+            return story
+        fallback = fallback or story
     if fallback:
         return fallback
     raise SystemExit("no story found")
@@ -201,7 +207,7 @@ def write_html(beats: list[dict], durs: list[float], img: Path | None, out: Path
               f'<div class="rail"><i id="rl"></i></div>']
     for i, b in enumerate(beats):
         a, z = starts[i], starts[i] + durs[i] + 0.4
-        imgsrc = f"assets/{img.name}" if img else ""
+        imgsrc = f"assets/{img.name}" if img else "assets/oldpaper.jpg"
         blocks.append(f'<div class="shot" data-start="{a:.2f}" data-duration="{z-a:.2f}">'
                       f'<img class="bg" src="{imgsrc}" alt=""><img class="fg" src="{imgsrc}" alt="">'
                       f'<div class="scrim"></div><div class="vig"></div><div class="grain"></div></div>')
@@ -256,7 +262,11 @@ def main() -> None:
         if asset_src.exists():
             shutil.copy2(asset_src, proj / "assets" / asset_name)
     story = fetch_story(args.topic or None)
-    det = detail(story["uuid"])
+    try:
+        det = detail(story["uuid"])
+    except Exception as e:
+        print("detail unavailable; using news item fields:", e)
+        det = {}
     story["incipit"] = story.get("incipit") or det.get("incipit") or ""
     story["image"] = story.get("image") or det.get("thumbnail")
     beats = build_beats(story)
