@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.parse
@@ -22,29 +23,57 @@ import urllib.request
 from pathlib import Path
 
 W, H, FPS = 1080, 1920, 30
-VOICE = "en-GB-RyanNeural"
+VOICE = os.environ.get("REEL_VOICE", "en-US-AndrewNeural")
 
 
 def sh(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
+SPORT_RE = re.compile(
+    r"\b(football|soccer|nfl|nba|mlb|nhl|cricket|ipl|t20|odi|tennis|golf|boxing|ufc|f1|formula\s*1|"
+    r"premier\s+league|la\s+liga|serie\s+a|bundesliga|champions\s+league|world\s+cup|"
+    r"depth\s+chart|touchdown|playoff|playoffs|wicket|innings|grand\s+prix|knockout|semi-?final|"
+    r"vs\.?|defeats|beats|scoreline|hat-?trick|transfer\s+window|draft\s+pick|olympic|olympics)\b",
+    re.I,
+)
+
+
+SPORT_PUBLISHERS = (
+    "sports illustrated", "espn", "bleacher report", "the athletic", "yahoo sports",
+    "sky sports", "bbc sport", "goal.com", "90min", "marca", "as.com", "nfl", "nba", "mlb",
+)
+
 def fetch_story(topic: str | None) -> dict:
     key = os.environ.get("FREENEWSAPI_KEY", "")
     if not key:
         raise SystemExit("FREENEWSAPI_KEY missing")
-    q = {"language": "en", "offset": 0}
-    if topic:
-        q["in_title"] = topic
-    url = "https://api.freenewsapi.io/v1/news?" + urllib.parse.urlencode(q)
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "X-Api-Key": key})
-    data = json.load(urllib.request.urlopen(req, timeout=45)).get("data", [])
-    for it in data:
-        if it.get("title"):
-            pub = it.get("publisher")
-            return {"uuid": it["uuid"], "title": it["title"],
-                    "publisher": pub.get("name") if isinstance(pub, dict) else pub,
-                    "incipit": (it.get("incipit") or "").strip(), "image": it.get("image")}
+    fallback = None
+    query_topics = [topic] if topic else ["world", "politics", "business"]
+    for query_topic in query_topics:
+        for offset in (0, 10):
+            q = {"language": "en", "offset": offset, "topic": query_topic}
+            url = "https://api.freenewsapi.io/v1/news?" + urllib.parse.urlencode(q)
+            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "X-Api-Key": key})
+            try:
+                data = json.load(urllib.request.urlopen(req, timeout=45)).get("data", [])
+            except Exception:
+                continue
+            for it in data:
+                title = (it.get("title") or "").strip()
+                if not title:
+                    continue
+                pub = it.get("publisher")
+                pub_name = (pub.get("name") if isinstance(pub, dict) else pub) or ""
+                if not topic and (SPORT_RE.search(title) or any(x in pub_name.lower() for x in SPORT_PUBLISHERS)):
+                    continue
+                story = {"uuid": it["uuid"], "title": title, "publisher": pub_name,
+                         "incipit": (it.get("incipit") or "").strip(), "image": it.get("image")}
+                if it.get("image"):
+                    return story
+                fallback = fallback or story
+    if fallback:
+        return fallback
     raise SystemExit("no story found")
 
 
@@ -70,9 +99,11 @@ def build_beats(story: dict) -> list[dict]:
     s1 = sents[0] if sents else (summary or title)
     s2 = sents[1] if len(sents) > 1 else ""
     s3 = sents[2] if len(sents) > 2 else ""
+    s4 = sents[3] if len(sents) > 3 else ""
     figs = re.findall(r"(?:₹|\$)?\d[\d,.]*\s?(?:%|percent|million|billion|crore|lakh|tonnes?|people)?", summary + " " + title)
     fig = next((f.strip() for f in figs if any(c.isdigit() for c in f) and len(f) > 1), None)
-    hair = " ".join(title.split()[:14])
+    title_words = title.split()
+    hair = " ".join(title_words[:14]) + ("…" if len(title_words) > 14 else "")
     beats = [
         {"kind": "cap", "text": hair, "kw": kw_of(hair, 2), "label": "HOOK"},
         {"kind": "cap", "text": s1, "kw": kw_of(s1, 2), "label": "WHAT HAPPENED"},
@@ -82,7 +113,9 @@ def build_beats(story: dict) -> list[dict]:
     claim = s3 or s2 or s1
     beats.append({"kind": "card", "text": claim if len(claim.split()) <= 22 else " ".join(claim.split()[:22]) + "…",
                   "kw": [fig] if fig else kw_of(claim, 1), "label": "SOURCE"})
-    why = f"If {fig} is right, the next move changes for everyone watching." if fig else "Here is why it matters."
+    why = " ".join(s4.split()[:18]) if s4 else (
+        f"If {fig} is right, the next move changes for everyone watching." if fig else "Here is why it matters."
+    )
     beats.append({"kind": "cap", "text": why, "kw": [fig] if fig else kw_of(why, 1), "label": "WHY IT MATTERS"})
     beats.append({"kind": "cap", "text": "Follow BUFF Daily News for the next one.", "kw": ["Follow"], "label": "NEXT"})
     for i, b in enumerate(beats, 1):
@@ -96,7 +129,7 @@ def tts(beats: list[dict], outdir: Path) -> list[float]:
 
     async def one(b):
         p = outdir / f"{b['id']:02d}.mp3"
-        await edge_tts.Communicate(b["text"], VOICE, rate="+10%").save(str(p))
+        await edge_tts.Communicate(b["text"], VOICE, rate="-3%", pitch="-2Hz").save(str(p))
 
     async def main():
         await asyncio.gather(*[one(b) for b in beats])
@@ -110,7 +143,7 @@ def tts(beats: list[dict], outdir: Path) -> list[float]:
     return durs
 
 
-CSS = """@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@800;900&family=IBM+Plex+Mono:wght@500&family=Playfair+Display:wght@700&display=block');
+CSS = """@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@800;900&family=IBM+Plex+Mono:wght@500&family=Playfair+Display:wght@700&family=Special+Elite&display=block');
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:1080px;height:1920px;overflow:hidden;background:#080809}
 #root{position:relative;width:1080px;height:1920px;overflow:hidden;background:#080809;font-family:'Archivo',Helvetica,Arial,sans-serif}
@@ -131,19 +164,31 @@ html,body{width:1080px;height:1920px;overflow:hidden;background:#080809}
 .card .hl{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:52px;line-height:1.14;color:#121314}
 .card .fig{margin-top:26px;font-family:'IBM Plex Mono',monospace;font-size:30px;color:#b3121b}
 .label{position:absolute;left:6.4%;top:13.5%;font-family:'IBM Plex Mono',monospace;font-size:22px;letter-spacing:.2em;color:#F5C518;z-index:20}
+/* Fern-style free layer: concrete/old-paper textures, framed evidence photo, typewriter labels. */
+#root{background:#080809 url("assets/concrete.jpg") center/cover no-repeat}
+.shot{z-index:2}
+.bg{display:none}
+.scrim{background:linear-gradient(180deg,rgba(5,6,7,.22) 0%,rgba(5,6,7,.02) 28%,rgba(5,6,7,.62) 58%,rgba(5,6,7,.98) 100%)}
+.vig{background:radial-gradient(ellipse at 50% 42%,transparent 38%,rgba(0,0,0,.66) 100%)}
+.grain{display:none}
+.fg{left:6%;right:6%;top:13.5%;width:88%;height:50%;transform:none;object-fit:cover;background:#0d0d0d;padding:0;border:10px solid #e8dfce;box-shadow:0 26px 70px rgba(0,0,0,.78)}
+.bug{font-family:'Special Elite',Courier,monospace;box-shadow:0 10px 26px rgba(0,0,0,.5)}
+.count,.label,.card .src{font-family:'Special Elite',Courier,monospace}
+.label{left:auto;right:6.4%;top:9.5%;color:#f5c518;text-align:right;text-shadow:0 2px 10px rgba(0,0,0,.9)}
+.cap{bottom:11%;font-size:82px;line-height:1.05}
+.rail{bottom:3.2%;height:4px}
+.card{top:27%;background:#f1ead9 url("assets/oldpaper.jpg") center/cover;background-blend-mode:multiply;border:1px solid rgba(53,37,24,.4);box-shadow:0 28px 80px rgba(0,0,0,.7)}
+.card .hl{font-family:'Playfair Display',Georgia,serif}
 """
 
 
 def chunk(words: list[str], n: int = 6) -> list[list[str]]:
-    out, cur = [], []
-    for w in words:
-        cur.append(w)
-        if len(cur) >= n or w.rstrip().endswith((".", ",", "?", "!", ":")):
-            out.append(cur)
-            cur = []
-    if cur:
-        out.append(cur)
-    return out
+    if not words:
+        return []
+    # Balance chunks so a 13-word line becomes 5/5/3, not 6/6/1.
+    groups = (len(words) + n - 1) // n
+    size = (len(words) + groups - 1) // groups
+    return [words[i:i + size] for i in range(0, len(words), size)]
 
 
 def write_html(beats: list[dict], durs: list[float], img: Path | None, out: Path, date_label: str) -> float:
@@ -206,6 +251,10 @@ def main() -> None:
     out = Path(args.out)
     proj = out / "proj"
     (proj / "assets").mkdir(parents=True, exist_ok=True)
+    for asset_name in ("concrete.jpg", "oldpaper.jpg", "paper_hp_mult.png"):
+        asset_src = Path(__file__).resolve().parent / "fern" / "assets" / asset_name
+        if asset_src.exists():
+            shutil.copy2(asset_src, proj / "assets" / asset_name)
     story = fetch_story(args.topic or None)
     det = detail(story["uuid"])
     story["incipit"] = story.get("incipit") or det.get("incipit") or ""
@@ -259,6 +308,15 @@ def main() -> None:
         sh(["ffmpeg", "-y", "-v", "error", "-i", str(silent), "-i", str(out / "vo.wav"), "-map", "0:v", "-map", "1:a",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", str(final)])
     print("wrote", final, final.stat().st_size, "bytes", "total", round(total, 2), "s")
+    quality = out / "reel_quality.mp4"
+    q = sh(["ffmpeg", "-y", "-v", "error", "-i", str(final),
+            "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-maxrate", "8M", "-bufsize", "16M",
+            "-pix_fmt", "yuv420p", "-profile:v", "high",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart", str(quality)])
+    if q.returncode == 0 and quality.exists() and quality.stat().st_size > 10000:
+        quality.replace(final)
+        print("quality-encoded", final, final.stat().st_size, "bytes")
     (out / "meta.json").write_text(json.dumps({"title": story["title"], "uuid": story["uuid"], "total": total}, indent=2))
 
 

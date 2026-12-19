@@ -1,0 +1,7 @@
+Textures (processed from photos on Wikimedia Commons). No on-screen credit needed.
+
+bg_concrete.jpg   - from "Grey speckled moderately cracked grubby grungy seamless concrete building wall texture.jpg" - CC0
+bg_oldpaper6.jpg  - from "Old paper6.jpg" - Public domain
+paper_hp_mult.png - from "Old paper6.jpg" - Public domain (high-pass multiply layer for paper cards)
+
+Map data: assets/data/countries_50m.geojson - Natural Earth (naturalearthdata.com) - Public domain

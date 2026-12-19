@@ -66,9 +66,11 @@ jobs:
           TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
         run: |
           if [ -s out/reel.mp4 ]; then
-            curl -sS -m 120 -F "chat_id=${TELEGRAM_CHANNEL}" -F "caption=Cloud reel — download and upload manually." \
+            RESPONSE="$(curl -sS -m 120 -F "chat_id=${TELEGRAM_CHANNEL}" -F "caption=Cloud reel — download and upload manually." \
               -F "video=@out/reel.mp4" \
-              "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendVideo" | head -c 300
+              "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendVideo")"
+            printf '%s\n' "$RESPONSE"
+            printf '%s' "$RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("telegram_ok", d.get("ok"), "message_id", (d.get("result") or {}).get("message_id")); sys.exit(0 if d.get("ok") is True else 1)'
           fi
 
       - name: Keep runner clean
