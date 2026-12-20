@@ -66,7 +66,9 @@ jobs:
           TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
         run: |
           if [ -s out/reel.mp4 ]; then
-            RESPONSE="$(curl -sS -m 120 -F "chat_id=${TELEGRAM_CHANNEL}" -F "caption=Cloud reel — download and upload manually." \
+            CAPTION="$(python3 -c 'import json; d=json.load(open("out/meta.json")); c="Cloud reel — download and upload manually."; s=d.get("clip_source") if d.get("clip_used") else ""; print(c + (f" Video source: {s}." if s else ""))' 2>/dev/null || true)"
+            [ -n "$CAPTION" ] || CAPTION="Cloud reel — download and upload manually."
+            RESPONSE="$(curl -sS -m 120 -F "chat_id=${TELEGRAM_CHANNEL}" -F "caption=${CAPTION}" \
               -F "video=@out/reel.mp4" \
               "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendVideo")"
             printf '%s\n' "$RESPONSE"

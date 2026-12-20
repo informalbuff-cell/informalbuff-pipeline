@@ -12,6 +12,7 @@ Upgrades over v1:
 from __future__ import annotations
 
 import argparse
+import html as html_lib
 import json
 import os
 import re
@@ -45,13 +46,15 @@ SPORT_PUBLISHERS = (
     "sky sports", "bbc sport", "goal.com", "90min", "marca", "as.com", "nfl", "nba", "mlb",
 )
 
-def fetch_story(topic: str | None) -> dict:
+def fetch_candidates(topic: str | None) -> list[dict]:
     key = os.environ.get("FREENEWSAPI_KEY", "")
     if not key:
         raise SystemExit("FREENEWSAPI_KEY missing")
-    fallback = None
-    query_topic = topic or "world"
-    q = {"language": "en", "offset": 0, "topic": query_topic}
+    q = {"language": "en", "offset": 0}
+    if topic:
+        q["in_title"] = topic
+    else:
+        q["topic"] = "world"
     url = "https://api.freenewsapi.io/v1/news?" + urllib.parse.urlencode(q)
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "X-Api-Key": key})
     data = []
@@ -65,6 +68,7 @@ def fetch_story(topic: str | None) -> dict:
                 time.sleep(8 * (attempt + 1))
                 continue
             raise SystemExit(f"news API unavailable: HTTP {e.code}")
+    out = []
     for it in data:
         title = (it.get("title") or "").strip()
         if not title:
@@ -73,21 +77,162 @@ def fetch_story(topic: str | None) -> dict:
         pub_name = (pub.get("name") if isinstance(pub, dict) else pub) or ""
         if not topic and (SPORT_RE.search(title) or any(x in pub_name.lower() for x in SPORT_PUBLISHERS)):
             continue
-        story = {"uuid": it["uuid"], "title": title, "publisher": pub_name,
-                 "incipit": (it.get("incipit") or "").strip(), "image": it.get("image")}
-        if it.get("image"):
-            return story
-        fallback = fallback or story
-    if fallback:
-        return fallback
-    raise SystemExit("no story found")
+        out.append({"uuid": it["uuid"], "title": title, "publisher": pub_name})
+    if not out:
+        raise SystemExit("no story found")
+    return out
+
+
+def fetch_story(topic: str | None) -> dict:
+    return fetch_candidates(topic)[0]
 
 
 def detail(uuid: str) -> dict:
     key = os.environ.get("FREENEWSAPI_KEY", "")
     url = "https://api.freenewsapi.io/v1/details?" + urllib.parse.urlencode({"uuid": uuid})
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}", "X-Api-Key": key})
-    return json.load(urllib.request.urlopen(req, timeout=45)).get("data", {})
+    for attempt in range(3):
+        try:
+            return json.load(urllib.request.urlopen(req, timeout=45)).get("data", {})
+        except urllib.error.HTTPError as e:
+            if e.code == 429 and attempt < 2:
+                time.sleep(8 * (attempt + 1))
+                continue
+            raise
+    return {}
+
+
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36"
+
+
+def fetch_page(url: str, referer: str = "") -> str:
+    headers = {"User-Agent": UA}
+    if referer:
+        headers["Referer"] = referer
+    req = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "replace")
+
+
+def brightcove_mp4(embed_url: str, page_url: str) -> dict | None:
+    m = re.search(r"players\.brightcove\.net/(\d+)/([^/?#\"']+?)/index\.html", embed_url)
+    v = re.search(r"[?&]videoId=(\d+)", embed_url)
+    if not (m and v):
+        return None
+    account, player, vid = m.group(1), m.group(2), v.group(1)
+    embed = f"https://players.brightcove.net/{account}/{player}/index.html?videoId={vid}"
+    try:
+        player_html = fetch_page(embed, page_url)
+    except Exception:
+        return None
+    pk = re.search(r"BCpk[A-Za-z0-9._-]+", player_html)
+    if not pk:
+        return None
+    req = urllib.request.Request(
+        f"https://edge.api.brightcove.com/playback/v1/accounts/{account}/videos/{vid}",
+        headers={"User-Agent": UA, "Accept": "application/json;pk=" + pk.group(0),
+                 "Origin": "https://" + urllib.parse.urlparse(page_url).netloc},
+    )
+    try:
+        data = json.load(urllib.request.urlopen(req, timeout=25))
+    except Exception:
+        return None
+    sources = [s for s in data.get("sources", [])
+               if s.get("container") == "MP4" and str(s.get("src", "")).startswith("https://")]
+    if not sources:
+        return None
+    src = max(sources, key=lambda s: int(s.get("height") or 0))
+    return {"url": src["src"], "provider": "brightcove", "name": data.get("name") or ""}
+
+
+def find_article_video(page_url: str) -> dict | None:
+    if not page_url:
+        return None
+    try:
+        raw = fetch_page(page_url)
+    except Exception:
+        return None
+    candidates = []
+    patterns = [
+        r'<meta[^>]+(?:property|name)=["\']og:video(?::url|:secure_url)?["\'][^>]+content=["\']([^"\']+)',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:video',
+        r'"contentUrl"\s*:\s*"([^"]+)"',
+        r'"embedUrl"\s*:\s*"([^"]+)"',
+        r'<video[^>]+src=["\']([^"\']+)',
+        r'<source[^>]+src=["\']([^"\']+)',
+        r'https?://[^"\'\s<>]+/players\.brightcove\.net/[^"\'\s<>]+',
+        r'https?://[^"\'\s<>]+youtube(?:-nocookie)?\.com/embed/[^"\'\s<>]+',
+        r'https?://[^"\'\s<>]+\.(?:mp4|webm)(?:\?[^"\'\s<>]*)?',
+    ]
+    for pat in patterns:
+        for u in re.findall(pat, raw, re.I):
+            u = html_lib.unescape(u).replace("\\/", "/").replace("&amp;", "&").strip()
+            if u.startswith("//"):
+                u = "https:" + u
+            elif u.startswith("/"):
+                u = urllib.parse.urljoin(page_url, u)
+            if u and u not in candidates:
+                candidates.append(u)
+    for u in candidates:
+        if "players.brightcove.net" in u:
+            r = brightcove_mp4(u, page_url)
+            if r:
+                return r
+        if "youtube" in u or "youtu.be" in u:
+            continue
+        if ".mp4" in u.lower() or ".webm" in u.lower():
+            return {"url": u, "provider": "direct", "name": ""}
+    return None
+
+
+def download_clip(video_url: str, page_url: str, dest: Path) -> bool:
+    try:
+        req = urllib.request.Request(video_url, headers={"User-Agent": UA, "Referer": page_url})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = b""
+            while len(data) < 30 * 1024 * 1024:
+                chunk = r.read(1024 * 1024)
+                if not chunk:
+                    break
+                data += chunk
+        if len(data) < 15000:
+            return False
+        src = dest.with_suffix(".source")
+        src.write_bytes(data)
+        r = sh(["ffmpeg", "-y", "-v", "error", "-ss", "0.15", "-i", str(src), "-t", "5", "-an",
+                "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+                "-r", "30", "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+                "-pix_fmt", "yuv420p", str(dest)])
+        src.unlink(missing_ok=True)
+        return r.returncode == 0 and dest.exists() and dest.stat().st_size > 20000
+    except Exception as e:
+        print("clip download/resize failed:", str(e)[:140])
+        return False
+
+
+def select_story(topic: str | None) -> tuple[dict, dict | None]:
+    candidates = fetch_candidates(topic)
+    first = None
+    for idx, cand in enumerate(candidates[:4]):
+        try:
+            det = detail(cand["uuid"])
+        except Exception as e:
+            print("detail failed:", str(e)[:120])
+            det = {}
+        story = dict(cand)
+        story["incipit"] = (det.get("incipit") or "").strip()
+        story["image"] = det.get("thumbnail")
+        story["url"] = det.get("original_url") or ""
+        video = find_article_video(story["url"]) if story["url"] else None
+        if first is None:
+            first = (story, video)
+        if video:
+            print("video story selected:", story.get("publisher"), story["title"][:90])
+            return story, video
+        if idx < min(len(candidates), 4) - 1:
+            time.sleep(1.0)
+    if first:
+        return first
+    raise SystemExit("no story found")
 
 
 def kw_of(text: str, limit: int = 2) -> list[str]:
@@ -174,10 +319,10 @@ html,body{width:1080px;height:1920px;overflow:hidden;background:#080809}
 #root{background:#080809 url("assets/concrete.jpg") center/cover no-repeat}
 .shot{z-index:2}
 .bg{display:none}
-.scrim{background:linear-gradient(180deg,rgba(5,6,7,.22) 0%,rgba(5,6,7,.02) 28%,rgba(5,6,7,.62) 58%,rgba(5,6,7,.98) 100%)}
-.vig{background:radial-gradient(ellipse at 50% 42%,transparent 38%,rgba(0,0,0,.66) 100%)}
+.scrim{background:linear-gradient(180deg,rgba(5,6,7,.22) 0%,rgba(5,6,7,.02) 28%,rgba(5,6,7,.62) 58%,rgba(5,6,7,.98) 100%);z-index:5}
+.vig{background:radial-gradient(ellipse at 50% 42%,transparent 38%,rgba(0,0,0,.66) 100%);z-index:6}
 .grain{display:none}
-.fg{left:6%;right:6%;top:13.5%;width:88%;height:50%;transform:none;object-fit:cover;background:#0d0d0d;padding:0;border:10px solid #e8dfce;box-shadow:0 26px 70px rgba(0,0,0,.78)}
+.fg{left:6%;right:6%;top:13.5%;width:88%;height:50%;transform:none;object-fit:cover;background:#0d0d0d;padding:0;border:10px solid #e8dfce;box-shadow:0 26px 70px rgba(0,0,0,.78);z-index:2}
 .bug{font-family:'Special Elite',Courier,monospace;box-shadow:0 10px 26px rgba(0,0,0,.5)}
 .count,.label,.card .src{font-family:'Special Elite',Courier,monospace}
 .label{left:auto;right:6.4%;top:9.5%;color:#f5c518;text-align:right;text-shadow:0 2px 10px rgba(0,0,0,.9)}
@@ -197,7 +342,7 @@ def chunk(words: list[str], n: int = 6) -> list[list[str]]:
     return [words[i:i + size] for i in range(0, len(words), size)]
 
 
-def write_html(beats: list[dict], durs: list[float], img: Path | None, out: Path, date_label: str) -> float:
+def write_html(beats: list[dict], durs: list[float], img: Path | None, out: Path, date_label: str, clip: Path | None = None) -> float:
     starts, t = [], 0.0
     for d in durs:
         starts.append(t)
@@ -208,9 +353,14 @@ def write_html(beats: list[dict], durs: list[float], img: Path | None, out: Path
     for i, b in enumerate(beats):
         a, z = starts[i], starts[i] + durs[i] + 0.4
         imgsrc = f"assets/{img.name}" if img else "assets/oldpaper.jpg"
-        blocks.append(f'<div class="shot" data-start="{a:.2f}" data-duration="{z-a:.2f}">'
-                      f'<img class="bg" src="{imgsrc}" alt=""><img class="fg" src="{imgsrc}" alt="">'
-                      f'<div class="scrim"></div><div class="vig"></div><div class="grain"></div></div>')
+        if clip and i == 0:
+            blocks.append(f'<video id="sourceclip" class="fg clip" src="assets/{clip.name}" data-start="{a:.2f}" data-duration="{z-a:.2f}" data-media-start="0" muted playsinline preload="auto"></video>')
+            blocks.append(f'<div class="scrim clip" data-start="{a:.2f}" data-duration="{z-a:.2f}"></div>')
+            blocks.append(f'<div class="vig clip" data-start="{a:.2f}" data-duration="{z-a:.2f}"></div>')
+        else:
+            blocks.append(f'<div class="shot" data-start="{a:.2f}" data-duration="{z-a:.2f}">'
+                          f'<img class="bg" src="{imgsrc}" alt=""><img class="fg" src="{imgsrc}" alt="">'
+                          f'<div class="scrim"></div><div class="vig"></div><div class="grain"></div></div>')
         blocks.append(f'<div class="count" data-start="{a:.2f}" data-duration="{z-a:.2f}">{i+1:02d} / {len(beats):02d}</div>')
         blocks.append(f'<div class="label" data-start="{a:.2f}" data-duration="{z-a:.2f}">{b["label"]}</div>')
         if b["kind"] == "card":
@@ -261,14 +411,7 @@ def main() -> None:
         asset_src = Path(__file__).resolve().parent / "fern" / "assets" / asset_name
         if asset_src.exists():
             shutil.copy2(asset_src, proj / "assets" / asset_name)
-    story = fetch_story(args.topic or None)
-    try:
-        det = detail(story["uuid"])
-    except Exception as e:
-        print("detail unavailable; using news item fields:", e)
-        det = {}
-    story["incipit"] = story.get("incipit") or det.get("incipit") or ""
-    story["image"] = story.get("image") or det.get("thumbnail")
+    story, video = select_story(args.topic or None)
     beats = build_beats(story)
     durs = tts(beats, out / "tts")
     img = None
@@ -281,9 +424,17 @@ def main() -> None:
         except Exception as e:
             print("image fetch failed:", e, file=sys.stderr)
 
+    clip = None
+    clip_source = ""
+    if video:
+        clip_path = proj / "assets" / "source_clip.mp4"
+        if download_clip(video["url"], story.get("url") or "", clip_path):
+            clip = clip_path
+            clip_source = story.get("publisher") or "publisher"
+            print("source video used:", video.get("provider"), "from", story.get("url", "")[:120])
     from datetime import datetime
     date_label = datetime.utcnow().strftime("%d %b %Y").upper()
-    total = write_html(beats, durs, img, proj / "index.html", date_label)
+    total = write_html(beats, durs, img, proj / "index.html", date_label, clip)
     (proj / "hyperframes.json").write_text(json.dumps({
         "$schema": "https://hyperframes.heygen.com/schema/hyperframes.json", "paths": {"assets": "assets"}}))
 
@@ -327,7 +478,7 @@ def main() -> None:
     if q.returncode == 0 and quality.exists() and quality.stat().st_size > 10000:
         quality.replace(final)
         print("quality-encoded", final, final.stat().st_size, "bytes")
-    (out / "meta.json").write_text(json.dumps({"title": story["title"], "uuid": story["uuid"], "total": total}, indent=2))
+    (out / "meta.json").write_text(json.dumps({"title": story["title"], "uuid": story["uuid"], "publisher": story.get("publisher") or "", "url": story.get("url") or "", "clip_used": bool(clip), "clip_source": clip_source, "total": total}, indent=2))
 
 
 if __name__ == "__main__":
