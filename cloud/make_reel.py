@@ -187,6 +187,43 @@ def find_article_video(page_url: str) -> dict | None:
     return None
 
 
+def find_article_image(page_url: str) -> str:
+    if not page_url:
+        return ""
+    try:
+        raw = fetch_page(page_url)
+    except Exception:
+        return ""
+    for pat in (
+        r'<meta[^>]+(?:property|name)=["\']og:image(?::url|:secure_url)?["\'][^>]+content=["\']([^"\']+)',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:image',
+        r'<meta[^>]+(?:property|name)=["\']twitter:image[^>]+content=["\']([^"\']+)',
+        r'"image"\s*:\s*\{[^}]*?"url"\s*:\s*"([^"]+)"',
+    ):
+        m = re.search(pat, raw, re.I)
+        if m:
+            u = html_lib.unescape(m.group(1)).replace("\\/", "/")
+            if u.startswith("//"):
+                u = "https:" + u
+            elif u.startswith("/"):
+                u = urllib.parse.urljoin(page_url, u)
+            return u
+    return ""
+
+
+def upgrade_image(src: Path, dest: Path) -> bool:
+    r = sh(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf",
+            "scale=1920:-2:flags=lanczos,unsharp=5:5:0.8:3:3:0.4,eq=contrast=1.06:saturation=1.12:brightness=0.01",
+            "-frames:v", "1", "-q:v", "2", str(dest)])
+    if r.returncode == 0 and dest.exists() and dest.stat().st_size > 2000:
+        return True
+    try:
+        shutil.copy2(src, dest)
+        return True
+    except Exception:
+        return False
+
+
 def download_clip(video_url: str, page_url: str, dest: Path, seconds: float = 5) -> bool:
     try:
         req = urllib.request.Request(video_url, headers={"User-Agent": UA, "Referer": page_url})
@@ -202,7 +239,7 @@ def download_clip(video_url: str, page_url: str, dest: Path, seconds: float = 5)
         src = dest.with_suffix(".source")
         src.write_bytes(data)
         r = sh(["ffmpeg", "-y", "-v", "error", "-ss", "0.15", "-i", str(src), "-t", str(seconds), "-an",
-                "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+                "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.06:saturation=1.12:brightness=0.01,unsharp=5:5:0.6:3:3:0.3",
                 "-r", "30", "-c:v", "libx264", "-preset", "fast", "-crf", "20",
                 "-pix_fmt", "yuv420p", str(dest)])
         src.unlink(missing_ok=True)
@@ -277,13 +314,13 @@ def build_beats(story: dict) -> list[dict]:
     return beats
 
 
-def tts(beats: list[dict], outdir: Path) -> list[float]:
+def tts(beats: list[dict], outdir: Path, rate: str = "-3%") -> list[float]:
     import asyncio, edge_tts
     outdir.mkdir(parents=True, exist_ok=True)
 
     async def one(b):
         p = outdir / f"{b['id']:02d}.mp3"
-        await edge_tts.Communicate(b["text"], VOICE, rate="-3%", pitch="-2Hz").save(str(p))
+        await edge_tts.Communicate(b["text"], VOICE, rate=rate, pitch="-2Hz").save(str(p))
 
     async def main():
         await asyncio.gather(*[one(b) for b in beats])

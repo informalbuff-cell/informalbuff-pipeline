@@ -17,8 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from make_reel import (
-    CSS, FPS, H, SPORT_PUBLISHERS, SPORT_RE, W, VOICE, chunk, detail,
-    download_clip, fetch_candidates, find_article_video, kw_of, sh, tts,
+    CSS, FPS, H, W, VOICE, chunk, detail, download_clip, fetch_candidates,
+    find_article_image, find_article_video, kw_of, sh, tts, upgrade_image,
 )
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124 Safari/537.36"
@@ -39,9 +39,11 @@ STOP = frozenset(
     "over into as its it this that new says say said amid versus vs".split()
 )
 BORING_RE = re.compile(
-    r"\b(mall|shoppers|shopping|retail|stores?|restaurants?|recipes?|horoscope|"
-    r"weather|forecast|deals?|black friday|cyber monday|super saturday|holiday "
-    r"shopping|gift guide|box office|k-drama|celebrity|red carpet)\b", re.I
+    r"\b(mall|shoppers|shopping|retail|stores?|restaurants?|recipes?|horoscope|weather|"
+    r"forecast|deals?|sales?|black friday|cyber monday|super saturday|holiday shopping|"
+    r"gift guide|box office|k-drama|celebrity|red carpet|actress|actor|singer|rapper|"
+    r"winter sale|holiday binge|worth your|review|steam winter sale|kat dennings|"
+    r"nick & norah|reality tv|kardashian|taylor swift|dating|relationship)\b", re.I
 )
 
 
@@ -55,6 +57,9 @@ def download_image(url: str, dest: Path) -> Path | None:
         return dest
     except Exception:
         return None
+
+
+TOPICS = ("world", "politics", "business", "technology", "science", "health", "environment", "sports", "entertainment")
 
 
 def score_story(it: dict) -> int:
@@ -92,9 +97,9 @@ def too_similar(title: str, chosen: list[dict]) -> bool:
 
 def select_top10() -> list[dict]:
     pool, seen = [], set()
-    for topic in ("world", "politics", "business"):
+    for topic in TOPICS:
         items = []
-        for off in (0, 10, 20):
+        for off in (0, 10):
             try:
                 items += fetch_candidates(topic, use_topic=True, offset=off)
             except Exception as e:
@@ -105,11 +110,9 @@ def select_top10() -> list[dict]:
                 continue
             seen.add(it["uuid"])
             title_l = (it.get("title") or "").strip()
-            if len(title_l.split()) < 4 or SPORT_RE.search(title_l) or BORING_RE.search(title_l):
+            if len(title_l.split()) < 4 or BORING_RE.search(title_l):
                 continue
             if "project tracking" in title_l.lower() or "procurement" in title_l.lower():
-                continue
-            if any(x in (it.get("publisher") or "").lower() for x in SPORT_PUBLISHERS):
                 continue
             pool.append(it)
         time.sleep(1.25)
@@ -122,7 +125,7 @@ def select_top10() -> list[dict]:
             break
         topic = it.get("topic") or "world"
         pub = (it.get("publisher") or "unknown").strip().lower()
-        if by_topic[topic] >= 4 or by_pub[pub] >= 2 or too_similar(it.get("title") or "", chosen):
+        if by_topic[topic] >= 2 or by_pub[pub] >= 2 or too_similar(it.get("title") or "", chosen):
             continue
         chosen.append(it)
         by_topic[topic] += 1
@@ -139,9 +142,9 @@ def story_line(story: dict) -> str:
     title = (story.get("title") or "").strip().rstrip(".")
     inc = (story.get("incipit") or "").strip()
     first = re.split(r"(?<=[.!?])\s+", inc)[0] if inc else ""
-    extra = " ".join(first.split()[:14])
+    extra = " ".join(first.split()[:10])
     text = title + "." + (" " + extra if extra else "")
-    return " ".join(text.split()[:36])
+    return " ".join(text.split()[:28])
 
 
 def make_html(beats: list[dict], durs: list[float], out: Path, date_label: str) -> float:
@@ -233,19 +236,30 @@ def main() -> None:
     beats: list[dict] = []
     for i, st in enumerate(stories, 1):
         pub = (st.get("publisher") or "Source").replace("The ", "").strip()
-        pub = " ".join(pub.split()[:3]).upper()
+        pub = " ".join(pub.split()[:2]).upper()[:14]
         beats.append({
             "id": i, "text": story_line(st), "kw": kw_of(story_line(st), 2),
-            "label": f"TOP {i:02d} · {pub}"[:40], "image": None, "clip": None,
+            "label": f"TOP {i:02d} · {pub}", "image": None, "clip": None,
             "story": st,
         })
-    durs = tts(beats, out / "tts")
+    durs = tts(beats, out / "tts", rate="+2%")
+    if sum(durs) + 0.4 * len(beats) >= 117:
+        print("top10 duration estimate too long; retrying faster voice")
+        durs = tts(beats, out / "tts", rate="+7%")
 
     for i, b in enumerate(beats, 1):
         st = b["story"]
-        if st.get("image"):
+        image_url = st.get("image") or ""
+        if st.get("url"):
+            hi = find_article_image(st["url"])
+            if hi:
+                image_url = hi
+        if image_url:
+            raw = proj / "assets" / f"story_{i:02d}.src"
             pth = proj / "assets" / f"story_{i:02d}.jpg"
-            b["image"] = download_image(st["image"], pth)
+            if download_image(image_url, raw) and upgrade_image(raw, pth):
+                b["image"] = pth
+            raw.unlink(missing_ok=True)
 
     clips_used = 0
     for i, b in enumerate(beats):
