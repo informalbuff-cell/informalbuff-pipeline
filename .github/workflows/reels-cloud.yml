@@ -2,15 +2,8 @@ name: reels-cloud
 
 on:
   schedule:
-    - cron: '30 1 * * *'    # 07:00 IST
-    - cron: '30 8 * * *'    # 14:00 IST
-    - cron: '30 13 * * *'   # 19:00 IST
+    - cron: '30 13 * * *'   # 19:00 IST daily Top 10
   workflow_dispatch:
-    inputs:
-      topic:
-        description: 'Optional topic keyword for the story'
-        required: false
-        default: ''
 
 permissions:
   contents: read
@@ -45,12 +38,11 @@ jobs:
           python -m pip install -q edge-tts
           npx --yes hyperframes@0.10.36 --version
 
-      - name: Generate reel
+      - name: Generate Top-10 reel
         env:
           FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
-          REEL_TOPIC: ${{ github.event.inputs.topic }}
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
-        run: python cloud/make_reel.py --out out
+        run: python cloud/make_top10.py --out out
 
       - name: Upload artifact (2 days)
         uses: actions/upload-artifact@v4
@@ -66,7 +58,7 @@ jobs:
           TELEGRAM_CHANNEL: ${{ secrets.TELEGRAM_CHANNEL }}
         run: |
           if [ -s out/reel.mp4 ]; then
-            CAPTION="$(python3 -c 'import json; d=json.load(open("out/meta.json")); c="Cloud reel — download and upload manually."; s=d.get("clip_source") if d.get("clip_used") else ""; print(c + (f" Video source: {s}." if s else ""))' 2>/dev/null || true)"
+            CAPTION="$(python3 -c 'import json; d=json.load(open("out/meta.json")); base="Cloud Top 10 — download and upload manually." if d.get("kind")=="top10" else "Cloud reel — download and upload manually."; s=d.get("clip_source") if d.get("clip_used") else ""; print(base + (f" Video source: {s}." if s else ""))' 2>/dev/null || true)"
             [ -n "$CAPTION" ] || CAPTION="Cloud reel — download and upload manually."
             RESPONSE="$(curl -sS -m 120 -F "chat_id=${TELEGRAM_CHANNEL}" -F "caption=${CAPTION}" \
               -F "video=@out/reel.mp4" \

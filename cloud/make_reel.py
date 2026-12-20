@@ -46,12 +46,14 @@ SPORT_PUBLISHERS = (
     "sky sports", "bbc sport", "goal.com", "90min", "marca", "as.com", "nfl", "nba", "mlb",
 )
 
-def fetch_candidates(topic: str | None) -> list[dict]:
+def fetch_candidates(topic: str | None, use_topic: bool = False, offset: int = 0) -> list[dict]:
     key = os.environ.get("FREENEWSAPI_KEY", "")
     if not key:
         raise SystemExit("FREENEWSAPI_KEY missing")
-    q = {"language": "en", "offset": 0}
-    if topic:
+    q = {"language": "en", "offset": offset}
+    if topic and use_topic:
+        q["topic"] = topic
+    elif topic:
         q["in_title"] = topic
     else:
         q["topic"] = "world"
@@ -77,7 +79,8 @@ def fetch_candidates(topic: str | None) -> list[dict]:
         pub_name = (pub.get("name") if isinstance(pub, dict) else pub) or ""
         if not topic and (SPORT_RE.search(title) or any(x in pub_name.lower() for x in SPORT_PUBLISHERS)):
             continue
-        out.append({"uuid": it["uuid"], "title": title, "publisher": pub_name})
+        out.append({"uuid": it["uuid"], "title": title, "publisher": pub_name,
+                    "published_at": it.get("published_at") or "", "topic": topic if use_topic else ""})
     if not out:
         raise SystemExit("no story found")
     return out
@@ -184,7 +187,7 @@ def find_article_video(page_url: str) -> dict | None:
     return None
 
 
-def download_clip(video_url: str, page_url: str, dest: Path) -> bool:
+def download_clip(video_url: str, page_url: str, dest: Path, seconds: float = 5) -> bool:
     try:
         req = urllib.request.Request(video_url, headers={"User-Agent": UA, "Referer": page_url})
         with urllib.request.urlopen(req, timeout=60) as r:
@@ -198,7 +201,7 @@ def download_clip(video_url: str, page_url: str, dest: Path) -> bool:
             return False
         src = dest.with_suffix(".source")
         src.write_bytes(data)
-        r = sh(["ffmpeg", "-y", "-v", "error", "-ss", "0.15", "-i", str(src), "-t", "5", "-an",
+        r = sh(["ffmpeg", "-y", "-v", "error", "-ss", "0.15", "-i", str(src), "-t", str(seconds), "-an",
                 "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
                 "-r", "30", "-c:v", "libx264", "-preset", "fast", "-crf", "20",
                 "-pix_fmt", "yuv420p", str(dest)])
