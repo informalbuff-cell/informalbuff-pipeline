@@ -36,8 +36,8 @@ def main() -> None:
     speech: list[tuple[float, float]] = []
     now = 0.0
     for j, line in enumerate(lines):
-        lim = 5.8 if j == 0 else 2.8 if j == len(lines) - 1 else 5.0
-        a = vr.synth(k, line, lim)
+        lim = 6.2 if j == 0 else 2.8 if j == len(lines) - 1 else 5.5
+        a = vr.synth(k, line, lim, speed=0.86)
         lead = 0.12 if j else 0.10
         tail = 0.17 if j else 0.15
         d = math.ceil((lead + len(a) / SR + tail) * 30) / 30

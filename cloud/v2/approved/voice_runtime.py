@@ -60,8 +60,8 @@ def init():
     return Kokoro.from_session(s, str(MODEL / 'voices-v1.0.bin'))
 
 
-def synth(k, text, maxdur=None):
-    a, sr = k.create(text, voice=VOICE, speed=1.0, lang='en-us', trim=True)
+def synth(k, text, maxdur=None, speed=1.0):
+    a, sr = k.create(text, voice=VOICE, speed=speed, lang='en-us', trim=True)
     a = np.interp(np.arange(round(len(a) * SR / sr)) * sr / SR, np.arange(len(a)), a)
     ix = np.flatnonzero(np.abs(a) > .004)
     if len(ix):

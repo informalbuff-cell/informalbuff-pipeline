@@ -63,6 +63,8 @@ then:
 4. uses **only original code-generated graphics** (no publisher thumbnails or
    footage) with source URL/date/licence/attribution in `rights-ledger.json`;
 5. renders Kokoro `af_heart` + original score + 1080x1920 30fps H.264/AAC;
+   live narration uses `speed=0.86` and a relaxed 5.5 s per-story cap (slower
+   than the fixture pacing; expected total ~65–68 s, inside the 50–70 s gate);
 6. gates success on full decode, duration, resolution, FPS, codecs, loudness,
    true peak/clipping, voice-to-music balance, 12 captions, 10 verified sources,
    rights validation and 1080x1920 thumbnail — a failed gate exits non-zero.

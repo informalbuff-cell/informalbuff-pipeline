@@ -44,6 +44,14 @@ def test_feed_page_furniture_is_not_spoken():
     assert "Reported by NASA" in line and "Getty" not in line
 
 
+def test_live_voice_is_slowed_from_fixture_pacing():
+    audio = (ROOT / "audio_live.py").read_text()
+    runtime = (ROOT / "approved" / "voice_runtime.py").read_text()
+    assert "speed=0.86" in audio
+    assert "speed=speed" in runtime
+    assert "lim = 6.2" in audio and "5.5" in audio
+
+
 def test_live_brief_requires_ten_distinct_verified_code_graphics():
     brief = _brief()
     assert validate_live_brief(brief)["stories"] == 10
