@@ -1,0 +1,110 @@
+{
+  "voice": "af_heart",
+  "total": 60.6,
+  "starts": [
+    0,
+    6.033333333333333,
+    11.333333333333332,
+    16.0,
+    21.3,
+    26.6,
+    31.866666666666667,
+    37.166666666666664,
+    42.46666666666666,
+    47.76666666666666,
+    53.066666666666656,
+    57.89999999999999
+  ],
+  "durations": [
+    6.033333333333333,
+    5.3,
+    4.666666666666667,
+    5.3,
+    5.3,
+    5.266666666666667,
+    5.3,
+    5.3,
+    5.3,
+    5.3,
+    4.833333333333333,
+    2.7
+  ],
+  "script": [
+    "NASA blocked starlight ten million-fold. India won by five wickets. Ten headlines in one minute.",
+    "NASA's Roman telescope instrument suppresses starlight by more than ten million times.",
+    "India beat Sri Lanka by five wickets in their Rajkot T20 opener.",
+    "India's rare disease policy adds five conditions, taking coverage to sixty-eight.",
+    "The WMO says exceptional El Ni\u00f1o is nearing its peak, with impacts into twenty twenty-seven.",
+    "ISRO supports twelve states and territories with satellite data for farm insurance.",
+    "India reports over four thousand industrial parks mapped to simplify factory site selection.",
+    "Britain's first AI cabinet committee puts security and infrastructure resilience on the agenda.",
+    "New EU\u2013UK battery origin rules begin January first, with temporary flexibilities.",
+    "The United Nations seeks four-point-six billion dollars for Palestinian humanitarian aid.",
+    "Europe is seeking feedback on proposed hydrogen rules by February first.",
+    "That's your evening briefing. Stay curious."
+  ],
+  "speech_intervals": [
+    [
+      0.1,
+      5.88
+    ],
+    [
+      6.153,
+      11.133
+    ],
+    [
+      11.453,
+      15.809
+    ],
+    [
+      16.12,
+      21.11
+    ],
+    [
+      21.42,
+      26.4
+    ],
+    [
+      26.72,
+      31.684
+    ],
+    [
+      31.987,
+      36.967
+    ],
+    [
+      37.287,
+      42.267
+    ],
+    [
+      42.587,
+      47.567
+    ],
+    [
+      47.887,
+      52.867
+    ],
+    [
+      53.187,
+      57.716
+    ],
+    [
+      58.02,
+      60.422
+    ]
+  ],
+  "story_order_zero_based": [
+    8,
+    1,
+    0,
+    3,
+    2,
+    4,
+    5,
+    6,
+    7,
+    9
+  ],
+  "voice_to_music_dB": 11.1,
+  "music": "Original clean tonal score, 112 BPM; no noise effects"
+}

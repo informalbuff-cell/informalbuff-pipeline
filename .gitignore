@@ -9,3 +9,7 @@ edition-published.json
 
 # Isolated extraction benchmark dependencies
 .extract-venv/
+
+# Python bytecode / v2 local outputs
+__pycache__/
+*.pyc

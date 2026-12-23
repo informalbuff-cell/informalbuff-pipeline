@@ -1,0 +1,13 @@
+INFORMALBUFF REVISED TOP 10 — PRIVATE SAMPLE QA (23 DEC 2026)
+
+Final export: InformalBuff-Top10-Revised-Cinematic.mp4
+H.264 1080x1920, 30/1 fps, 1818 decoded frames, 60.600000s.
+AAC stereo 48 kHz, audio duration 60.600000s.
+Full stream decode to null: PASS (no decode errors).
+Final encoded audio EBU R128: -16.0 LUFS integrated; true peak -2.1 dBFS; LRA 2.3 LU.
+Active voice/music ratio from pre-master mix: 11.1 dB.
+Voice: locally regenerated exact approved Kokoro af_heart model/voice; no paid services or voice substitution.
+Soundtrack: original clean tonal score at 112 BPM, no noise-based hiss/whooshes, archive audio muted.
+Visual QA: visually inspected 12 representative actual decoded output frames (the hook midpoint, all 10 numbered stories and outro), plus three hook-stage stills, all three Roman evidence stages, and all other rendered representative story stills. Thumbnail inspected at mobile proportions. Source video excerpts for Roman drone, Roman instrument, archive cricket and SWOT measured data all decode at 1280x720, 30fps, 360 frames each; reviewed their frame montages. The current cricket broadcast is not present. Archival 2012 match prominently labeled; NASA archival footage and actual result image distinguished; SWOT sea-height context explicitly labeled, no temperature interpretation. Seven other stories use original explanatory motion graphics, not invented visuals or footage.
+Audio mix measured and fully decoded; subjective headphone/speaker listening not independently performed in this environment. No guarantee of growth or zero content claims; assess audience response and recheck all rights before any separate authorized publication.
+Preserved current primary-source claim ledger and 10 stories. No live repo/API/schedule/publishing actions.
