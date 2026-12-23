@@ -45,6 +45,35 @@ model is not committed. The fixture media is re-fetched from the approved
 official URLs; exact excerpt hashes are recorded in `rights-ledger.json`, because
 re-encoding does not guarantee bit-identical archive excerpts.
 
+## Live-news private test (2026-12-23)
+
+Workflow `.github/workflows/v2-live-test.yml` runs only on the isolated
+`feat/informalbuff-2.0` branch (and manual dispatch); no schedule, no publish,
+no Buffer or Telegram calls. It reuses the main FreeNewsAPI client
+(`cloud/make_reel.py`) and rule-based filters/scoring (`cloud/make_top10.py`),
+then:
+
+1. fetches a fresh candidate pool (48h window) across world, politics, business,
+   science, health, environment and technology;
+2. deduplicates, ranks, and admits only stories whose source article page
+   returns HTTP 200 and matches the headline/incipit tokens;
+3. writes `live-brief.json` with 10 distinct stories, a new factual hook and
+   narration derived only from the selected headlines/incipits — no demo
+   headlines, hook or story order;
+4. uses **only original code-generated graphics** (no publisher thumbnails or
+   footage) with source URL/date/licence/attribution in `rights-ledger.json`;
+5. renders Kokoro `af_heart` + original score + 1080x1920 30fps H.264/AAC;
+6. gates success on full decode, duration, resolution, FPS, codecs, loudness,
+   true peak/clipping, voice-to-music balance, 12 captions, 10 verified sources,
+   rights validation and 1080x1920 thumbnail — a failed gate exits non-zero.
+
+Local command:
+
+```bash
+FREENEWSAPI_KEY=... KOKORO_MODEL_DIR=/path/to/kokoro-models \
+  python cloud/v2/run_live.py --out out/live
+```
+
 ## Phase 2 — publishing adapters (disabled)
 
 `publishing/plan.py` and `publishing/buffer_adapter.py` are pure/mock only:

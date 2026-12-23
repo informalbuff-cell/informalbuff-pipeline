@@ -1,0 +1,120 @@
+"""Fail-closed rights and provenance checks for the live-news v2 test."""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+DISALLOWED_HOSTS = {"youtube.com", "youtu.be", "facebook.com", "instagram.com", "x.com", "twitter.com", "tiktok.com"}
+ALLOWED_VISUAL_TYPES = {"code_generated"}
+ALLOWED_VISUAL_LICENSES = {"original_project_generated"}
+
+
+def _parse_dt(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat((value or "").replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def validate_live_story(story: dict) -> list[str]:
+    errors: list[str] = []
+    for field in ("category", "head", "spoken", "source", "url", "published_at", "visual_type", "visual_license", "visual_attribution"):
+        if not str(story.get(field, "")).strip():
+            errors.append(f"missing {field}")
+    url = str(story.get("url", ""))
+    if not url.startswith("https://"):
+        errors.append("source url is not https")
+    host = urlparse(url).netloc.lower()
+    if any(d in host for d in DISALLOWED_HOSTS):
+        errors.append("disallowed social/broadcast host in source url")
+    if not _parse_dt(str(story.get("published_at", ""))):
+        errors.append("invalid published_at")
+    v = story.get("verification") or {}
+    if not isinstance(v, dict) or v.get("verified") is not True:
+        errors.append("article verification is not true")
+    else:
+        if float(v.get("title_match") or 0) < 0.5 and float(v.get("incipit_match") or 0) < 0.5:
+            errors.append("article match below threshold")
+    if story.get("visual_type") not in ALLOWED_VISUAL_TYPES:
+        errors.append("visual is not original code-generated graphic")
+    if story.get("visual_license") not in ALLOWED_VISUAL_LICENSES:
+        errors.append("visual license is not original_project_generated")
+    if story.get("thumbnail_used") or story.get("clip_used") or story.get("publisher_media_used"):
+        errors.append("publisher media flagged as used")
+    return errors
+
+
+def validate_live_brief(brief: dict) -> dict:
+    errors: list[str] = []
+    items = brief.get("items") or []
+    if len(items) != 10:
+        errors.append(f"expected 10 live stories, got {len(items)}")
+    if not str(brief.get("hook") or "").strip():
+        errors.append("missing hook")
+    if not str(brief.get("outro") or "").strip():
+        errors.append("missing outro")
+    seen_urls: set[str] = set()
+    seen_heads: set[str] = set()
+    for i, item in enumerate(items, 1):
+        errs = validate_live_story(item)
+        if errs:
+            errors.append(f"story {i}: " + "; ".join(errs))
+        u = str(item.get("url") or "")
+        h = " ".join(str(item.get("head") or "").lower().split())
+        if u in seen_urls:
+            errors.append(f"story {i}: duplicate url")
+        if h in seen_heads:
+            errors.append(f"story {i}: duplicate headline")
+        seen_urls.add(u)
+        seen_heads.add(h)
+    if errors:
+        raise ValueError("live rights/validation failed: " + "; ".join(errors))
+    return {"stories": len(items), "visuals": "10 original code-generated graphics", "status": "live_brief_validated_private_test"}
+
+
+def build_live_rights_ledger(brief: dict) -> dict:
+    return {
+        "status": "LIVE_PRIVATE_TEST_ONLY",
+        "edition": brief.get("edition"),
+        "generated_at": brief.get("generated_at"),
+        "feed_source": brief.get("feed_source"),
+        "selection": brief.get("selection"),
+        "story_sources": [
+            {
+                "rank": item.get("rank", i + 1),
+                "publisher": item.get("publisher"),
+                "headline": item.get("head"),
+                "narration": item.get("spoken"),
+                "primary_url": item.get("url"),
+                "published_at": item.get("published_at"),
+                "published_label": item.get("published_label"),
+                "article_verification": item.get("verification"),
+                "rights_note": "Headline and feed incipit used for factual reporting; no publisher image, video, or audio used.",
+            }
+            for i, item in enumerate(brief.get("items") or [])
+        ],
+        "visuals": [
+            {
+                "rank": item.get("rank", i + 1),
+                "visual_type": item.get("visual_type"),
+                "generator": "cloud/v2/render_live.py (original code-generated graphic)",
+                "source_url": None,
+                "license": item.get("visual_license"),
+                "attribution": item.get("visual_attribution"),
+            }
+            for i, item in enumerate(brief.get("items") or [])
+        ],
+        "audio": {
+            "voice": "Kokoro v1.0 int8 ONNX af_heart (English female)",
+            "model_hash_required": "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c",
+            "voices_hash_required": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+            "music": "Original clean tonal score generated in cloud/v2/audio_live.py; no commercial song or paid music API.",
+        },
+        "limitations": [
+            "Private live-news test; not published anywhere.",
+            "Article verification checks the source page fetched at run time and feed detail; human editorial/legal review is still separate.",
+            "No publisher thumbnails, footage, or broadcast media were downloaded or used; all visuals are original code-generated graphics.",
+        ],
+    }
