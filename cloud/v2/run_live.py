@@ -55,7 +55,7 @@ def run(cmd: list[str], cwd: Path, env: dict | None = None, label: str = "") -> 
 def loudnorm_two_pass(src: Path, dst: Path) -> dict:
     first = subprocess.run([
         "ffmpeg", "-hide_banner", "-nostats", "-y", "-i", str(src),
-        "-af", "loudnorm=I=-16:TP=-2.1:LRA=8:print_format=json", "-f", "null", "-"
+        "-af", "loudnorm=I=-16:TP=-4.0:LRA=8:print_format=json", "-f", "null", "-"
     ], capture_output=True, text=True)
     if first.returncode != 0:
         raise RuntimeError("loudnorm analysis failed: " + first.stderr[-1200:])
@@ -64,7 +64,7 @@ def loudnorm_two_pass(src: Path, dst: Path) -> dict:
         raise RuntimeError("loudnorm analysis JSON missing")
     m = json.loads(matches[-1])
     af = (
-        "loudnorm=I=-16:TP=-2.1:LRA=8"
+        "loudnorm=I=-16:TP=-4.0:LRA=8"
         f":measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
         f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true"
     )
