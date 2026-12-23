@@ -62,12 +62,17 @@ then:
    headlines, hook or story order;
 4. uses **only original code-generated graphics** (no publisher thumbnails or
    footage) with source URL/date/licence/attribution in `rights-ledger.json`;
-5. renders Kokoro `af_heart` + original score + 1080x1920 30fps H.264/AAC;
-   live narration uses `speed=0.86` and a relaxed 5.5 s per-story cap (slower
-   than the fixture pacing; expected total ~65–68 s, inside the 50–70 s gate);
-6. gates success on full decode, duration, resolution, FPS, codecs, loudness,
-   true peak/clipping, voice-to-music balance, 12 captions, 10 verified sources,
-   rights validation and 1080x1920 thumbnail — a failed gate exits non-zero.
+5. renders Kokoro `af_heart` at `speed=0.86` with **natural pacing (no max-duration
+   atempo forcing)**; scripts are shortened to complete headline clauses and the
+   expected total is ~60–68 s inside the 50–72 s gate;
+6. draws full-width story-specific scenes: Natural Earth public-domain animated
+   maps where countries are identified, original code illustrations otherwise,
+   and only figures literally present in the fetched title/incipit as validated
+   fact callouts;
+7. gates success on full decode, duration, resolution, FPS, codecs, loudness,
+   true peak/clipping, voice-to-music balance, natural voice pacing, 12 captions,
+   10 verified sources, rights validation, scene diversity, map licence, verified
+   facts and 1080x1920 thumbnail — a failed gate exits non-zero.
 
 Local command:
 

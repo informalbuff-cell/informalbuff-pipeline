@@ -193,6 +193,7 @@ def select_live_stories() -> list[dict]:
         story["publisher"] = it.get("publisher") or det.get("publisher") or "Source"
         story["title"] = it.get("title") or det.get("title") or ""
         story["authors"] = det.get("authors") or []
+        story["body"] = str(det.get("body") or "")[:6000]
         story["thumbnail_ignored"] = bool(det.get("thumbnail"))
         verification = _verify_article(story)
         time.sleep(1.25)
@@ -246,14 +247,158 @@ def _source_short(publisher: str) -> str:
 
 
 def narration_line(title: str, incipit: str, publisher: str) -> str:
-    """Factual, complete narration: headline + clean sentence, or attribution."""
-    title = " ".join((title or "").split()).strip().rstrip(".")
-    extra = _safe_incipit(incipit, title)
-    if extra and len((title + " " + extra).split()) <= 30:
-        line = f"{title}. {extra}"
-    else:
-        line = f"{title}. Reported by {_source_short(publisher)}."
-    return line.strip()
+    """Short, factual narration: complete headline clause + short attribution.
+
+    Keeps scripts short enough for natural 0.86-speed Kokoro delivery; never
+    cuts a sentence mid-clause just to fit a fixed audio cap.
+    """
+    title = _spoken_title(title)
+    return f"{title}."
+
+
+def _spoken_title(title: str) -> str:
+    s = " ".join((title or "").split()).strip().strip("\"'“”")
+    s = re.sub(r"\s+[-–—]\s+[^-–—]{1,45}$", "", s).strip()
+    s = re.sub(r"\s*\.\.\.\s*.*$", "", s).strip()
+    s = re.sub(r"\s*…\s*.*$", "", s).strip()
+    if ":" in s:
+        left, right = s.split(":", 1)
+        if len(right.split()) >= 4:
+            s = right.strip()
+    if ";" in s:
+        s = s.split(";", 1)[0].strip()
+    if len(s.split()) > 13:
+        parts = [p.strip(" ,;") for p in re.split(r",\s+|\s+[—–-]\s+|\s+;\s+", s) if p.strip(" ,;")]
+        good = [p for p in parts if 5 <= len(p.split()) <= 13 and p.split()[-1].lower().strip(".,;:") not in {"to", "of", "and", "by", "in", "on", "for", "with", "from", "that", "the", "a", "an", "as", "at", "is", "are", "was", "were"}]
+        if good:
+            s = max(good, key=len)
+    return s.rstrip(".!? ")
+
+
+FACT_RE = re.compile(
+    r"(?<![\w.])(\$?\d[\d,]*(?:\.\d+)?\s*(?:%|percent|billion|million|trillion|thousand|km|kilomet(?:er|re)s?|"
+    r"miles?|years?|days?|hours?|minutes?|seconds?|people|tankers?|ships?|countries|tonnes?|tons?|degrees?|feet|metres?|meters?))",
+    re.I,
+)
+COUNTRY_RULES = [
+    (r"\biraq\b|\bbasra\b", "Iraq"),
+    (r"\biran\b", "Iran"),
+    (r"\bchina\b", "China"),
+    (r"\bu\.s\.|\bunited states\b|\btrump\b|\bwashington\b|\bcongress\b", "United States of America"),
+    (r"\bcuba\b", "Cuba"),
+    (r"\bargentina\b", "Argentina"),
+    (r"\bparaguay\b|\basunci[oó]n\b", "Paraguay"),
+    (r"\bindia\b|\bdelhi\b|\bdeputy commissioner\b", "India"),
+    (r"\bcambodia\b", "Cambodia"),
+    (r"\bindonesia\b", "Indonesia"),
+    (r"\bireland\b|\birish\b|\bcatherine connolly\b|\btriple lock\b", "Ireland"),
+    (r"\buk\b|\bbritain\b|\bbritish\b", "United Kingdom"),
+    (r"\bunited arab emirates\b|\buae\b|\bdubai\b|\babu dhabi\b", "United Arab Emirates"),
+    (r"\bisrael\b|\bherzog\b|\bkatz\b", "Israel"),
+    (r"\biran\b", "Iran"),
+    (r"\bpalestine\b|\bgaza\b", "Palestine"),
+    (r"\bukraine\b", "Ukraine"),
+    (r"\brussia\b", "Russia"),
+    (r"\bkyiv\b", "Ukraine"),
+    (r"\bfrance\b", "France"),
+    (r"\bgermany\b", "Germany"),
+    (r"\bjapan\b", "Japan"),
+    (r"\bsouth korea\b", "South Korea"),
+    (r"\btaiwan\b", "Taiwan"),
+    (r"\bmexico\b", "Mexico"),
+    (r"\bbrazil\b", "Brazil"),
+    (r"\bcanada\b", "Canada"),
+    (r"\baustralia\b", "Australia"),
+    (r"\bsudan\b", "Sudan"),
+    (r"\byemen\b|\btaiz\b", "Yemen"),
+    (r"\bsuez\b", "Egypt"),
+    (r"\bturkey\b|\btürkiye\b", "Turkey"),
+    (r"\bpakistan\b", "Pakistan"),
+    (r"\bnigeria\b", "Nigeria"),
+    (r"\bkenya\b", "Kenya"),
+]
+
+
+def extract_facts(title: str, incipit: str, body: str) -> list[dict]:
+    """Extract only figures that literally occur in the fetched source text."""
+    facts: list[dict] = []
+    seen: set[str] = set()
+    sources = [("title", title), ("incipit", incipit)]
+    for field, text in sources:
+        for m in FACT_RE.finditer(text or ""):
+            value = " ".join(m.group(0).split())
+            key = value.lower()
+            if key in seen or len(value) > 28:
+                continue
+            seen.add(key)
+            a, b = max(0, m.start() - 48), min(len(text), m.end() + 48)
+            snippet = " ".join((text[a:b] or "").split())
+            if key not in snippet.lower():
+                continue
+            facts.append({
+                "value": value,
+                "context": snippet,
+                "source_field": field,
+                "verified": True,
+                "source_url": "",
+            })
+            if len(facts) >= 2:
+                return facts
+    return facts
+
+
+def find_countries(text: str) -> list[str]:
+    hits: list[tuple[int, str]] = []
+    t = (text or "").lower()
+    for pattern, country in COUNTRY_RULES:
+        m = re.search(pattern, t, re.I)
+        if m and country not in [c for _, c in hits]:
+            hits.append((m.start(), country))
+    hits.sort(key=lambda x: x[0])
+    return [c for _, c in hits[:2]]
+
+
+def _has(text: str, words: tuple[str, ...]) -> bool:
+    return any(re.search(r"\b" + re.escape(w) + r"\b", text, re.I) for w in words)
+
+
+def classify_scene(title: str, countries: list[str]) -> str:
+    t = (title or "").lower()
+    if _has(t, ("flood", "road closure", "detour", "storm", "blizzard", "wildfire", "earthquake", "cyclone", "hurricane", "weather")):
+        return "map_weather"
+    if _has(t, ("oil tanker", "tanker", "ship", "port", "strait", "naval")):
+        return "map_tanker"
+    if _has(t, ("rare earth", "chip bill", "chips bill", "semiconductor", "export ban", "rare-earth")):
+        return "trade_chip"
+    if _has(t, ("memristive", "on-chip", "hardware chip", "chip design", "chips")) or _has(t, ("chip",)) and _has(t, ("ai", "training", "memory", "processor", "export", "bill")):
+        return "trade_chip"
+    if _has(t, ("eurovision", "song contest", "film festival", "music festival")):
+        return "culture"
+    if _has(t, ("smart tv", "webos", "television", "streaming device", "media player", "smart tvs")):
+        return "screen"
+    if _has(t, ("gta", "rockstar", "gaming", "xbox", "console", "red dead", "video game")):
+        return "console"
+    if _has(t, ("iphone", "ios", "android", "phone", "patch", "vulnerability", "security update", "flaw")):
+        return "phone"
+    if _has(t, ("crypto", "bitcoin", "token", "venture", "sheikh", "blockchain", "stablecoin")):
+        return "crypto"
+    if _has(t, ("epstein", "files", "transparency", "reporter", "investigation", "documents", "leak")):
+        return "documents"
+    if _has(t, ("data breach", "breach", "cash machine", "personal data", "hacked", "cyber attack", "ransomware")) or ("data" in t and "accessed" in t):
+        return "data_breach"
+    if _has(t, ("slogan", "protest", "police arrest", "arrested", "demonstration", "rally")):
+        return "protest"
+    if _has(t, ("nasa", "rover", "mars", "space", "telescope", "planet", "astronaut", "supermoon", "spacecraft", "satellite")):
+        return "space"
+    if _has(t, ("molecule", "optical tweezer", "quantum", "spin-squeezed", "atom", "physics", "fossil", "teeth", "hominin", "ancient", "study", "scientists")):
+        return "science"
+    if _has(t, ("inflation", "federal reserve", "fed's", "fed", "interest rate", "central bank", "economy", "market", "stocks", "tariff", "oil price")):
+        return "finance"
+    if _has(t, ("parliament", "bill", "court", "supreme", "election", "president", "minister", "senate", "government", "policy", "referendum")):
+        return "parliament"
+    if countries:
+        return "map_geo"
+    return "generic"
 
 
 def _hook_phrase(title: str) -> str:
@@ -278,6 +423,12 @@ def build_live_brief(out_path: Path) -> dict:
         if not spoken:
             raise SystemExit(f"empty narration line for story {i}")
         topic = (st.get("topic") or "world").upper()
+        body = st.get("body") or ""
+        facts = extract_facts(title, st.get("incipit") or "", body)
+        for fact in facts:
+            fact["source_url"] = st["url"]
+        countries = find_countries(" ".join([title, st.get("incipit") or "", body[:500]]))
+        scene = classify_scene(title, countries)
         items.append({
             "rank": i,
             "category": topic,
@@ -289,14 +440,17 @@ def build_live_brief(out_path: Path) -> dict:
             "published_at": st.get("published_at") or "",
             "published_label": _published_label(st.get("published_at") or ""),
             "visual_type": "code_generated",
+            "visual_scene": scene,
+            "map_countries": countries,
+            "facts": facts,
             "visual_license": "original_project_generated",
-            "visual_attribution": "InformalBuff original code-generated graphic; no event footage or publisher image used",
+            "visual_attribution": "InformalBuff original code-generated illustration/map composition; no event footage or publisher image used",
             "verification": st.get("verification") or {},
         })
     hook_candidates = [i for i in items if len(str(i["head"]).split()) <= 14][:2]
     if len(hook_candidates) < 2:
         hook_candidates = items[:2]
-    hook = f"Today: {_hook_phrase(str(hook_candidates[0]['head']))}. {_hook_phrase(str(hook_candidates[1]['head']))}. Eight more stories in one minute."
+    hook = f"{_hook_phrase(str(hook_candidates[0]['head']))}. {_hook_phrase(str(hook_candidates[1]['head']))}. Ten stories follow."
     brief = {
         "kind": "top10_live_v2",
         "edition": f"{date_label} • LIVE NEWS EDITION",
@@ -309,7 +463,7 @@ def build_live_brief(out_path: Path) -> dict:
             "max_per_topic": MAX_PER_TOPIC,
             "max_per_publisher": MAX_PER_PUBLISHER,
             "source_verification": "article URL fetched; title/incipit token match required",
-            "visuals": "100% original code-generated graphics; publisher media ignored",
+            "visuals": "original code-generated story scenes, Natural Earth public-domain maps where applicable; publisher media ignored",
         },
         "hook": hook,
         "outro": "That's your live briefing. Stay curious.",

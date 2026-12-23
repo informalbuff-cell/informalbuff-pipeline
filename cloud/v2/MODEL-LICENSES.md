@@ -13,6 +13,9 @@
 - **Approved archive media** — NASA/SVS and Wikimedia Commons CC0 items as listed in
   `fixtures/top10/Final-Sources-And-Rights.md`; this dry-run is private preview and
   requires a fresh rights review before any public platform upload.
+- **Natural Earth maps** — `cloud/v2/assets/ne_110m_admin_0_countries.geojson`,
+  Natural Earth 1:110m Admin 0 Countries, public domain (naturalearthdata.com).
+  Used only for animated schematic country highlights; recorded in the live rights ledger.
 - **Music** — original clean tonal score generated in code; no paid or copyrighted
   music used.
 

@@ -36,8 +36,7 @@ def main() -> None:
     speech: list[tuple[float, float]] = []
     now = 0.0
     for j, line in enumerate(lines):
-        lim = 6.2 if j == 0 else 2.8 if j == len(lines) - 1 else 5.5
-        a = vr.synth(k, line, lim, speed=0.86)
+        a = vr.synth(k, line, None, speed=0.86)
         lead = 0.12 if j else 0.10
         tail = 0.17 if j else 0.15
         d = math.ceil((lead + len(a) / SR + tail) * 30) / 30
@@ -123,6 +122,9 @@ def main() -> None:
         "speech_intervals": speech,
         "story_order_zero_based": list(range(len(items))),
         "voice_to_music_dB": round(ratio, 2),
+        "speed": 0.86,
+        "maxdur_forced": False,
+        "natural_pacing": True,
         "music": "Original clean tonal score, 112 BPM; no sampled/copyrighted music",
     }
     (P / "live-timing.json").write_text(json.dumps(timing, indent=2))

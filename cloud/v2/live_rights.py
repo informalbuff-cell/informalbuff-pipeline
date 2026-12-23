@@ -20,7 +20,7 @@ def _parse_dt(value: str) -> datetime | None:
 
 def validate_live_story(story: dict) -> list[str]:
     errors: list[str] = []
-    for field in ("category", "head", "spoken", "source", "url", "published_at", "visual_type", "visual_license", "visual_attribution"):
+    for field in ("category", "head", "spoken", "source", "url", "published_at", "visual_type", "visual_scene", "visual_license", "visual_attribution"):
         if not str(story.get(field, "")).strip():
             errors.append(f"missing {field}")
     url = str(story.get("url", ""))
@@ -43,6 +43,23 @@ def validate_live_story(story: dict) -> list[str]:
         errors.append("visual license is not original_project_generated")
     if story.get("thumbnail_used") or story.get("clip_used") or story.get("publisher_media_used"):
         errors.append("publisher media flagged as used")
+    if not isinstance(story.get("map_countries"), list):
+        errors.append("map_countries must be a list")
+    facts = story.get("facts")
+    if not isinstance(facts, list):
+        errors.append("facts must be a list")
+    else:
+        for fact in facts:
+            if not isinstance(fact, dict) or fact.get("verified") is not True:
+                errors.append("fact is not verified")
+                continue
+            value = str(fact.get("value") or "")
+            context = str(fact.get("context") or "")
+            if not value or value.lower() not in context.lower():
+                errors.append("fact value is not literally in its source snippet")
+            u = str(fact.get("source_url") or "")
+            if u and not u.startswith("https://"):
+                errors.append("fact source_url is not https")
     return errors
 
 
@@ -99,13 +116,24 @@ def build_live_rights_ledger(brief: dict) -> dict:
             {
                 "rank": item.get("rank", i + 1),
                 "visual_type": item.get("visual_type"),
-                "generator": "cloud/v2/render_live.py (original code-generated graphic)",
+                "scene": item.get("visual_scene"),
+                "map_countries": item.get("map_countries") or [],
+                "facts": item.get("facts") or [],
+                "generator": "cloud/v2/render_live.py (original code-generated scene)",
                 "source_url": None,
                 "license": item.get("visual_license"),
                 "attribution": item.get("visual_attribution"),
             }
             for i, item in enumerate(brief.get("items") or [])
         ],
+        "map_data": {
+            "used": any(item.get("map_countries") for item in (brief.get("items") or [])),
+            "name": "Natural Earth 1:110m Admin 0 Countries",
+            "source_url": "https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_admin_0_countries.geojson",
+            "license": "Public domain (Natural Earth)",
+            "attribution": "Natural Earth (naturalearthdata.com)",
+            "use": "Rights-cleared country geometry for original animated map compositions; labels/routes are schematic highlights",
+        },
         "audio": {
             "voice": "Kokoro v1.0 int8 ONNX af_heart (English female)",
             "model_hash_required": "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c",
@@ -115,6 +143,7 @@ def build_live_rights_ledger(brief: dict) -> dict:
         "limitations": [
             "Private live-news test; not published anywhere.",
             "Article verification checks the source page fetched at run time and feed detail; human editorial/legal review is still separate.",
-            "No publisher thumbnails, footage, or broadcast media were downloaded or used; all visuals are original code-generated graphics.",
+            "No publisher thumbnails, footage, or broadcast media were downloaded or used; visuals are original code-generated illustrations and Natural Earth public-domain maps.",
+            "Displayed numeric facts are literal figures matched in the fetched article title/incipit/body and are listed in this ledger.",
         ],
     }

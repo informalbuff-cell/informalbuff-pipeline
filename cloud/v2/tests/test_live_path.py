@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from live_news import _safe_incipit, narration_line  # noqa: E402
+from live_news import _safe_incipit, classify_scene, extract_facts, find_countries, narration_line  # noqa: E402
 from live_rights import build_live_rights_ledger, validate_live_brief  # noqa: E402
 
 
@@ -22,6 +22,9 @@ def _brief():
             "published_at": "2026-12-23T12:00:00Z",
             "published_label": "23 DEC • 17:30 IST",
             "visual_type": "code_generated",
+            "visual_scene": "generic",
+            "map_countries": [],
+            "facts": [],
             "visual_license": "original_project_generated",
             "visual_attribution": "InformalBuff original code-generated graphic",
             "verification": {"verified": True, "title_match": 1.0, "incipit_match": 1.0},
@@ -41,15 +44,27 @@ def test_feed_page_furniture_is_not_spoken():
     assert _safe_incipit("Home Latest Energy News By Michael Kern - Dec 23,", "China Weighs Rare Earth Export Ban") == ""
     assert _safe_incipit("AI-generated", "After outage spoils holiday gaming plans") == ""
     line = narration_line("NASA’s Curiosity Mars Rover Becomes Longest-Operating Surface Mission", "Updated / Wednesday 14:26 Getty", "NASA")
-    assert "Reported by NASA" in line and "Getty" not in line
+    assert "Reported by" not in line and "Getty" not in line
+    assert line.startswith("NASA")
 
 
-def test_live_voice_is_slowed_from_fixture_pacing():
+def test_live_voice_is_slowed_without_forced_speedup():
     audio = (ROOT / "audio_live.py").read_text()
     runtime = (ROOT / "approved" / "voice_runtime.py").read_text()
     assert "speed=0.86" in audio
+    assert "vr.synth(k, line, None, speed=0.86)" in audio
+    assert "lim = 6.2" not in audio
+    assert '"natural_pacing": True' in audio
     assert "speed=speed" in runtime
-    assert "lim = 6.2" in audio and "5.5" in audio
+
+
+def test_story_facts_and_scenes_are_sourced_not_random():
+    facts = extract_facts("Fed's favored inflation measure shows prices climbed 3.8% last month", "", "")
+    assert facts and facts[0]["value"] == "3.8%"
+    assert "3.8%" in facts[0]["context"]
+    assert find_countries("Two oil tankers attacked off Iraq's Basra port") == ["Iraq"]
+    assert classify_scene("Two oil tankers attacked off Iraq's Basra port", ["Iraq"]) == "map_tanker"
+    assert classify_scene("Flood Adds a 400 Km Detour From Argentina", ["Argentina", "Paraguay"]) == "map_weather"
 
 
 def test_live_brief_requires_ten_distinct_verified_code_graphics():
