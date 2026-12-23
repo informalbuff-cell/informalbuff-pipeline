@@ -37,9 +37,11 @@ EXTRA_BORING_RE = re.compile(
     r"\b(best|review|reviewed|tested|how to watch|horoscope|recipe|deals?|for sale|"
     r"black friday|cyber monday|gift guide|box office|celebrity|red carpet|dating|"
     r"relationship|kardashian|taylor swift|therapy lamps?|winter blues|streaming guide|"
-    r"what to know|explainer|opinion|analysis|podcast|newsletter|quiz|crossword)\b",
+    r"what to know|explainer|opinion|analysis|podcast|newsletter|quiz|crossword)\b|"
+    r"\b(sciopen|transferred to|indexed in|impact factor|citation)\b",
     re.I,
 )
+LOW_VALUE_PUBLISHERS = ("eurekalert", "pr newswire", "business wire", "globenewswire")
 TAG_RE = re.compile(r"<script\b.*?</script>|<style\b.*?</style>|<[^>]+>", re.I | re.S)
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 STOP = set(main_news.STOP) | {"with", "from", "that", "this", "after", "over", "into", "says", "said", "amid"}
@@ -91,6 +93,8 @@ def _fetch_pool() -> list[dict]:
                 if len(title.split()) < 4:
                     continue
                 if main_news.BORING_RE.search(title) or EXTRA_BORING_RE.search(title):
+                    continue
+                if any(p in (it.get("publisher") or "").lower() for p in LOW_VALUE_PUBLISHERS):
                     continue
                 when = _parse_dt(it.get("published_at") or "")
                 if not when:
