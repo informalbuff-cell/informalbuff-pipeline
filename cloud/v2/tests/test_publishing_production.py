@@ -97,6 +97,9 @@ def test_media_resolver_blocks_noncommercial_and_matches_terms():
     ensure_spoken_depth(its, target_words=12)
     assert len(its[0]["spoken"].split()) >= 14 and "verified factual sentence" in its[0]["spoken"]
     assert classify_scene("Former Bangladesh PM Sheikh Hasina plans to end exile in India, return home", ["Bangladesh", "India"]) == "map_geo"
+    assert classify_scene("Geomagnetic storm expected to hit Earth", []) == "space"
+    assert "science" not in media_resolver.ACCEPT_SCENES
+    assert media_resolver.query_terms({"head": "Geomagnetic storm expected to hit Earth", "visual_scene": "space"}) == ["solar", "storm"]
 
 
 def test_publish_dry_run_makes_no_live_plan(tmp_path, monkeypatch):

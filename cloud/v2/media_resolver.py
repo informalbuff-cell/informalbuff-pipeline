@@ -30,7 +30,7 @@ ALLOWED_LICENSES = {"cc0", "pdm", "by", "by-sa"}
 # Generic real photos are only admitted where a clearly illustrative image is
 # editorially appropriate. Person/politics/court/abstract stories use maps or
 # original illustrations instead of unrelated stock photos.
-ACCEPT_SCENES = {"map_weather", "data_breach", "screen", "phone", "space", "science", "map_tanker", "protest", "culture", "console"}
+ACCEPT_SCENES = {"map_weather", "data_breach", "screen", "phone", "space", "map_tanker", "protest", "culture", "console"}
 STOP = {
     "the", "a", "an", "and", "or", "of", "to", "in", "for", "on", "at", "by", "from", "with", "is", "are",
     "was", "were", "after", "over", "into", "as", "its", "it", "this", "that", "new", "says", "say", "said",
@@ -70,6 +70,8 @@ def query_terms(item: dict) -> list[str]:
         return ["semiconductor", "chip"]
     if scene == "space":
         t = title.lower()
+        if "geomagnetic" in t or "solar" in t or "aurora" in t:
+            return ["solar", "storm"]
         if "moon" in t or "lunar" in t:
             return ["moon", "nasa"]
         if "rover" in t or "mars" in t:

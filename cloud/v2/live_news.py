@@ -375,6 +375,8 @@ def _has(text: str, words: tuple[str, ...]) -> bool:
 
 def classify_scene(title: str, countries: list[str]) -> str:
     t = (title or "").lower()
+    if _has(t, ("geomagnetic", "solar storm", "solar flare", "aurora", "coronal mass")):
+        return "space"
     if _has(t, ("flood", "road closure", "detour", "storm", "blizzard", "wildfire", "earthquake", "cyclone", "hurricane", "weather")):
         return "map_weather"
     if _has(t, ("oil tanker", "tanker", "ship", "port", "strait", "naval")):
