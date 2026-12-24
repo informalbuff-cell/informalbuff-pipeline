@@ -7,7 +7,7 @@
 | Legacy `main` & `reels-cloud.yml` | Untouched; live Telegram path remains as-is | No workflow, secret, schedule or telugu file changed |
 | Short live-news render | Implemented; local QA passed | `cloud/v2/run_live.py` gate report |
 | Evening 16:9 long-form | Implemented; local QA passed (5–8 min target) | `cloud/v2/run_long.py` gate report |
-| Cloud QA (morning + evening) | Passed on the feature branch with publishing disabled. Morning run `51503835948` (67.4 s, 3 rights-cleared photos, 10/10 sources); evening run `51516208396` (short + 5–8 min long-form, 10/10 sources, QA_PASSED True) | GitHub Actions artifacts, private 1-day retention |
+| Cloud QA (morning + evening) | Passed on the feature branch with publishing disabled. Morning run `51503835948` (67.4 s, 3 rights-cleared photos, 10/10 sources); evening run `51521314205` (short + 5–8 min long-form, 10/10 sources, QA_PASSED True) | GitHub Actions artifacts, private 1-day retention |
 | Buffer channels | Real read-only check implemented; account check needs the repository secret and a run | `v2-buffer-check.yml` output |
 | Buffer media upload/posts | Implemented behind `live=True` + env gate; **never run** | `publishing/buffer_live.py`; dry-run tests only |
 | YouTube long-form OAuth | Implemented; credentials `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` are **not present** in repository secrets | `v2-production-qa` does not call YouTube; manual YouTube Studio fallback documented below |
@@ -85,7 +85,7 @@ To activate live publishing after approval: (1) verify owner approval and curren
 ## 9. Known gaps / what not to claim
 
 - Cloud QA evidence is in the run IDs above; Buffer check must have an actual successful read-only run before account connectivity/scopes are called verified.
-- Openverse/Wikimedia real-photo coverage is partial and rate-limited on shared runners; stories where no scene-appropriate rights-cleared image is accepted use original maps/illustrations (allowed by the brief). Generic trade_chip photos were removed after a calculator-watch result was rejected during frame review.
+- Openverse/Wikimedia real-photo coverage is partial and rate-limited on shared runners; stories where no scene-appropriate rights-cleared image is accepted use original maps/illustrations (allowed by the brief). Generic trade_chip and science photo matches were removed after calculator-watch and Mars-rover results were rejected during frame review.
 - YouTube long-form automated upload is blocked until `YT_*` credentials are available/verified; manual Studio fallback is the supported path now.
 - No live scheduler is enabled; no Buffer, YouTube or Telegram post has been made by v2.
 - `publishing/plan.py`/`buffer_adapter.py` from the earlier staging phase remain as historical mock-only modules; production uses `buffer_live.py` and `youtube_oauth.py`.
