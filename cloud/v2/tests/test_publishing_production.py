@@ -86,6 +86,10 @@ def test_media_resolver_blocks_noncommercial_and_matches_terms():
     assert media_resolver._relevant(["oil", "tanker"], {"title": "Oil tanker in South Portland", "tags": []})
     assert not media_resolver._relevant(["oil", "tanker"], {"title": "Mountain sunset", "tags": []})
     assert media_resolver.query_terms({"head": "Two oil tankers attacked off Iraq's Basra port", "visual_scene": "map_tanker", "map_countries": ["Iraq"]}) == ["oil", "tanker"]
+    assert media_resolver.parse_wikimedia_license("CC BY-SA 4.0")[0] == "by-sa"
+    assert media_resolver.parse_wikimedia_license("CC BY-NC 4.0") is None
+    assert media_resolver.parse_wikimedia_license("Public domain")[0] == "pdm"
+    assert media_resolver.query_terms({"head": "NASA prepares fleet of lunar drones for ambitious 2028 Moon mission", "visual_scene": "space"}) == ["moon", "nasa"]
 
 
 def test_publish_dry_run_makes_no_live_plan(tmp_path, monkeypatch):

@@ -1,103 +1,92 @@
-# InformalBuff 2.0 — isolated cloud-only staging
+# InformalBuff 2.0 — production implementation (publishing disabled by default)
 
-This directory is **staging only**. It does not modify `main`, the existing
-`reels-cloud.yml` workflow, schedules, secrets, Telegram, or any publishing path.
-All outputs are private dry-run fixtures.
+InformalBuff 2.0 is the cloud-only English news production and publishing upgrade.
+It reuses the main FreeNewsAPI client (`cloud/make_reel.py`) and rule-based
+selection/filters (`cloud/make_top10.py`), while all new code lives under
+`cloud/v2/`. The legacy Telugu pipeline is untouched.
 
-## Phase 0 — Buffer credential verification
+Everything new is **private/QA only** until the owner approves a release:
+- No schedule is active; no Buffer, YouTube or Telegram post is made by this code.
+- `INFORMALBUFF_PUBLISHING_ENABLED` defaults to unset/false and `publish.py` is dry-run unless explicitly live.
+- Existing `reels-cloud.yml` on `main` remains the live Telegram path; it was not modified.
+- No credentials are printed, logged, committed, or placed in artifacts.
 
-Required: `BUFFER_API_KEY` repository secret + owner-provided `BUFFER_ORGANIZATION_ID`.
-The isolated workflow `.github/workflows/v2-phase0-buffer.yml` runs **exactly one**
-read-only GraphQL POST to `https://api.buffer.com` and prints only status, channel
-count, channel types and expected-match booleans. It has no retries, no upload,
-no mutation and no schedule.
+## What this build does
 
-To run: Actions → `v2-phase0-buffer` → Run workflow → enter organization ID.
-Expected channels: Instagram business `informal.buff`, Facebook Page
-`Informal Buff`, YouTube `Informal Buff`.
+**Editorial / footage-first short (Top 10)**
+- `live_news.py` fetches a fresh 48h candidate pool (world, politics, business,
+  science, health, environment, technology), deduplicates and ranks it, verifies
+  each selected article URL/title/incipit, and builds a new factual hook and
+  narration from the fetched text only. No fixture headlines remain in the live path.
+- `media_resolver.py` looks for **commercially reusable** real photos on Openverse
+  and Wikimedia Commons (CC0, PDM, CC BY, CC BY-SA only; no NC/ND). Only scene-appropriate generic
+  photos are admitted (weather/flood, ATM/data-breach, smart TV, smartphone,
+  space, science, semiconductor, oil tanker, protest, culture, console); politics,
+  court, person and abstract stories use original maps/illustrations to avoid
+  unrelated or misleading stock photos. Each photo records source URL, creator,
+  licence, attribution and retrieval date in `rights-ledger.json`; on-screen it is
+  labelled as an illustrative rights-cleared photo, not event footage.
+- `audio_live.py` + `audio_long.py` use Kokoro `af_heart` at natural `0.86` pace
+  with no max-duration speed forcing and an original code-generated score.
+  Original `af_heart` model files require the approved SHA-256 checks.
+- `render_live.py` draws 1080x1920 30 fps H.264/AAC scenes with corrected,
+  sourced fact callouts only when the figure literally appears in the story text,
+  Natural Earth maps, readable captions, and a fail-closed QA report.
+- `render_long.py` renders a 1920x1080 30 fps **5–8 minute** evening documentary
+  briefing with additional literal context sentences from verified stories.
 
-## Phase 1 — dry-run render
+**Publishing architecture**
+- `publishing/buffer_live.py`: real official Buffer GraphQL + tus upload client
+  for Instagram Reels, Facebook Reels and YouTube Shorts; read-only `--check`
+  (`v2-buffer-check.yml`) lists organizations, channels, scopes and allowed
+  actions without uploading or posting or printing the token.
+- `publishing/youtube_oauth.py`: separate official YouTube Data API v3 OAuth
+  upload route for 16:9 long-form. Reads only `YT_CLIENT_ID`,
+  `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN`; defaults to disabled/private upload.
+- `schedule.py`: IST slot keys (07:00 / 19:00 IST → UTC), slot+platform
+  idempotency keys, atomic receipt store; uncertain outcomes are held, not retried.
+- `publish.py`: consolidated plan/orchestrator. Morning: short → Instagram,
+  Facebook, YouTube Shorts. Evening: short → Instagram, Facebook; long 16:9 →
+  YouTube via OAuth. Telegram remains on the existing production workflow.
+- `config/publishing.example.json`: disabled-by-default configuration example.
+- `v2-publish.yml` is a manual stub that always prints the dry-run guard; live
+  release remains an explicit owner decision.
 
-Workflow: `.github/workflows/v2-dryrun.yml` (workflow_dispatch only; no schedule).
+**GitHub workflows**
+- `v2-ci.yml`: unit tests, compile check and dry-run publishing contract on
+  every PR/push to `main`.
+- `v2-production-qa.yml`: manual dispatch (or branch QA request) that renders and
+  gates morning/evening QA with all publishing disabled and uploads a private 1-day artifact.
+- `v2-buffer-check.yml`: workflow_dispatch, read-only Buffer account/channel check.
 
-It:
-1. installs pinned `kokoro-onnx==0.6.1` + `onnxruntime==1.32.0`;
-2. fetches the pinned Kokoro v1.0 int8 model from release `model-files-v1.1` and
-   fails closed on SHA-256 mismatch:
-   - `kokoro-v1.0.int8.onnx` = `ae315a79...` (v1.1, ~109 MB)
-   - `voices-v1.0.bin` = `bca610b8...`
-3. uses the approved Top 10 fixture (`fixtures/top10/briefing.json`) and the
-   approved renderer scripts (`approved/render_full.py`, `render_briefing.py`);
-4. downloads only the four approved NASA/Wikimedia archive URLs;
-5. renders 1080x1920 30 fps H.264/AAC, original 112 BPM tonal score, Kokoro
-   `af_heart`, checked out to ~-16 LUFS / true peak <= -1.5 dBFS;
-6. writes cover, captions, metadata, rights ledger, render QA;
-7. uploads a one-day artifact but **never publishes or calls Buffer**.
+See `PRODUCTION.md` for the full operating/rollout guide, rights policy, QA
+thresholds, rollback, and the current integration status.
 
-Local command (after installing requirements and downloading model):
-
-```bash
-KOKORO_MODEL_DIR=/path/to/kokoro-models python cloud/v2/run_dryrun.py --out out/v2
-```
-
-The approved model hash source is `references/english-model-sha256.txt`; the
-model is not committed. The fixture media is re-fetched from the approved
-official URLs; exact excerpt hashes are recorded in `rights-ledger.json`, because
-re-encoding does not guarantee bit-identical archive excerpts.
-
-## Live-news private test (2026-12-23)
-
-Workflow `.github/workflows/v2-live-test.yml` runs only on the isolated
-`feat/informalbuff-2.0` branch (and manual dispatch); no schedule, no publish,
-no Buffer or Telegram calls. It reuses the main FreeNewsAPI client
-(`cloud/make_reel.py`) and rule-based filters/scoring (`cloud/make_top10.py`),
-then:
-
-1. fetches a fresh candidate pool (48h window) across world, politics, business,
-   science, health, environment and technology;
-2. deduplicates, ranks, and admits only stories whose source article page
-   returns HTTP 200 and matches the headline/incipit tokens;
-3. writes `live-brief.json` with 10 distinct stories, a new factual hook and
-   narration derived only from the selected headlines/incipits — no demo
-   headlines, hook or story order;
-4. uses **only original code-generated graphics** (no publisher thumbnails or
-   footage) with source URL/date/licence/attribution in `rights-ledger.json`;
-5. renders Kokoro `af_heart` at `speed=0.86` with **natural pacing (no max-duration
-   atempo forcing)**; scripts are shortened to complete headline clauses and the
-   expected total is ~60–68 s inside the 50–72 s gate;
-6. draws full-width story-specific scenes: Natural Earth public-domain animated
-   maps where countries are identified, original code illustrations otherwise,
-   and only figures literally present in the fetched title/incipit as validated
-   fact callouts;
-7. gates success on full decode, duration, resolution, FPS, codecs, loudness,
-   true peak/clipping, voice-to-music balance, natural voice pacing, 12 captions,
-   10 verified sources, rights validation, scene diversity, map licence, verified
-   facts and 1080x1920 thumbnail — a failed gate exits non-zero.
-
-Local command:
+## Local commands
 
 ```bash
+# Short live render (QA only)
 FREENEWSAPI_KEY=... KOKORO_MODEL_DIR=/path/to/kokoro-models \
   python cloud/v2/run_live.py --out out/live
+
+# Evening long-form from a completed live run
+KOKORO_MODEL_DIR=/path/to/kokoro-models \
+  python cloud/v2/run_long.py --from-live out/live --out out/long
+
+# Publishing dry-run (no network writes)
+INFORMALBUFF_PUBLISHING_ENABLED=false \
+  python cloud/v2/publish.py --edition evening \
+  --short out/live/InformalBuff-Top10-v2-live-test.mp4 \
+  --long out/long/InformalBuff-Longform-v2-evening-qa.mp4
+
+# Tests
+python -m pytest -q cloud/v2/tests
 ```
-
-## Phase 2 — publishing adapters (disabled)
-
-`publishing/plan.py` and `publishing/buffer_adapter.py` are pure/mock only:
-- morning/evening Top 10 → Instagram, Facebook, Telegram;
-- YouTube gets the strongest edition only (Free plan: 1 Short per 24h);
-- single asset upload, reused across channel posts; per-channel independent
-  failures; idempotency keys; queue <=10/channel; 150/15min, 600/day, 3000/30d
-  shared limits documented. No live client, no token reading, no network.
-
-## Phase 3 — analytics preparation
-
-`analytics/schema.sql` defines durable v2 state (editions, assets, publish
-receipts, metric snapshots). `analytics/fixtures/metrics-fixture.json` is mock
-only; `analytics/report.py` normalizes engagement by age and flags missing/stale.
-No Buffer Insights call has been made.
 
 ## Rollback
 
-Delete the branch `feat/informalbuff-2.0`; no live files, workflows, secrets or
-schedules were touched. The live `main` workflow remains as-is.
+The merge commit is tagged `informalbuff-v2-rollback-before` (created before the
+PR merge) and the feature branch remains available. `reels-cloud.yml`, its
+schedule, secrets and Telegram deliveries are unchanged. To roll back, revert
+the merge commit or redeploy the tag; no production schedule is enabled by
+default in this tree.

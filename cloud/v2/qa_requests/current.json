@@ -1,6 +1,7 @@
 {
   "edition": "morning",
-  "requested_at": "2026-12-24T03:45:00+00:00",
+  "requested_at": "2026-12-24T04:20:00+00:00",
+  "request_id": "morning-media-fallback",
   "publishing_disabled": true,
   "note": "Isolated feature-branch QA request. No live publishing."
 }

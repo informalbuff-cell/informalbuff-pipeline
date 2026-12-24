@@ -14,6 +14,7 @@ import json
 import re
 import sys
 import time
+from datetime import datetime, timezone
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,6 +24,8 @@ from PIL import Image, ImageOps
 
 UA = "InformalBuffResearch/1.0 (InternalBuff private editorial test; contact: internal)"
 OPENVERSE = "https://api.openverse.org/v1/images/"
+COMMONS = "https://commons.wikimedia.org/w/api.php"
+_OPENVERSE_DISABLED_UNTIL = 0.0
 ALLOWED_LICENSES = {"cc0", "pdm", "by", "by-sa"}
 # Generic real photos are only admitted where a clearly illustrative image is
 # editorially appropriate. Person/politics/court/abstract stories use maps or
@@ -66,7 +69,12 @@ def query_terms(item: dict) -> list[str]:
     if scene == "trade_chip":
         return [w for w in (country, "semiconductor", "chip") if w]
     if scene == "space":
-        return ["mars", "rover"] if "rover" in title.lower() or "mars" in title.lower() else ["space", "telescope"]
+        t = title.lower()
+        if "moon" in t or "lunar" in t:
+            return ["moon", "nasa"]
+        if "rover" in t or "mars" in t:
+            return ["mars", "rover"]
+        return ["nasa", "spacecraft"]
     if scene == "science":
         return ["optical", "tweezers"] if "tweezer" in title.lower() else ["science", "laboratory"]
     if scene == "finance":
@@ -91,6 +99,9 @@ def _relevant(terms: list[str], result: dict) -> bool:
 
 
 def _search(terms: list[str]) -> list[dict]:
+    global _OPENVERSE_DISABLED_UNTIL
+    if time.time() < _OPENVERSE_DISABLED_UNTIL:
+        return []
     params = {
         "q": " ".join(terms),
         "license": ",".join(sorted(ALLOWED_LICENSES)),
@@ -105,14 +116,75 @@ def _search(terms: list[str]) -> list[dict]:
             return list(d.get("results") or [])
         except urllib.error.HTTPError as exc:
             print(f"[media] Openverse HTTP {exc.code} for {terms} (attempt {attempt})", flush=True)
-            if exc.code == 429 and attempt == 1:
-                time.sleep(10)
-                continue
+            if exc.code in (429, 403):
+                _OPENVERSE_DISABLED_UNTIL = time.time() + 180
+                return []
             return []
         except Exception as exc:
             print(f"[media] Openverse search failed for {terms}: {type(exc).__name__}", flush=True)
             return []
     return []
+
+
+def _strip_html(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s or "")).strip()
+
+
+def parse_wikimedia_license(short: str) -> tuple[str, str, str] | None:
+    """Map a Commons license short name to (canonical, version, license_url)."""
+    s = (short or "").strip()
+    low = s.lower()
+    if "nc" in re.split(r"[^a-z0-9]+", low) or "nd" in re.split(r"[^a-z0-9]+", low) or "noncommercial" in low:
+        return None
+    if low.startswith("cc0") or "public domain" in low or low.startswith("pdm"):
+        return ("cc0", "", "https://creativecommons.org/publicdomain/zero/1.0/") if low.startswith("cc0") else ("pdm", "", "https://creativecommons.org/publicdomain/mark/1.0/")
+    m = re.search(r"cc\s*by(\s*-\s*sa)?\s*(\d\.\d)", low)
+    if not m:
+        return None
+    sa = bool(m.group(1))
+    ver = m.group(2)
+    kind = "by-sa" if sa else "by"
+    return kind, ver, f"https://creativecommons.org/licenses/{'by-sa' if sa else 'by'}/{ver}/"
+
+
+def _wikimedia_search(terms: list[str]) -> list[dict]:
+    params = {
+        "action": "query", "format": "json", "generator": "search", "gsrnamespace": "6",
+        "gsrsearch": " ".join(terms) + " filetype:bitmap", "gsrlimit": "8",
+        "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": "1600",
+    }
+    try:
+        req = urllib.request.Request(COMMONS + "?" + urllib.parse.urlencode(params), headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            d = json.load(r)
+    except Exception as exc:
+        print(f"[media] Wikimedia Commons search failed for {terms}: {type(exc).__name__}", flush=True)
+        return []
+    out = []
+    for page in ((d.get("query") or {}).get("pages") or {}).values():
+        ii = (page.get("imageinfo") or [{}])[0]
+        mime = str(ii.get("mime") or "")
+        if mime not in ("image/jpeg", "image/png"):
+            continue
+        md = ii.get("extmetadata") or {}
+        short = str((md.get("LicenseShortName") or {}).get("value") or "")
+        parsed = parse_wikimedia_license(short)
+        if not parsed:
+            continue
+        lic, ver, lic_url = parsed
+        creator = _strip_html(str((md.get("Artist") or {}).get("value") or "")) or str(ii.get("user") or "").strip()
+        landing = str(ii.get("descriptionurl") or "").strip()
+        url = str(ii.get("thumburl") or ii.get("url") or "").strip()
+        if not creator or not landing.startswith("https://") or not url.startswith("https://"):
+            continue
+        out.append({
+            "id": page.get("pageid"), "title": page.get("title") or "", "creator": creator,
+            "license": lic, "license_version": ver, "license_url": lic_url,
+            "foreign_landing_url": landing, "url": url, "source": "Wikimedia Commons",
+            "description": _strip_html(str((md.get("ImageDescription") or {}).get("value") or "")),
+            "tags": [], "source_api": "Wikimedia Commons",
+        })
+    return out
 
 
 def _download(url: str, dest: Path) -> tuple[int, int, str] | None:
@@ -145,57 +217,58 @@ def resolve_media(brief: dict, work: Path, out_dir: Path, ledger_path: Path) -> 
         eligible = scene in ACCEPT_SCENES
         terms = query_terms(item)[:3]
         chosen = None
-        for terms_try in ([terms] if terms else []):
+        for terms_try in ([terms] if (terms and eligible) else []):
             if not terms_try:
                 continue
-            results = _search(terms_try)
-            for r in results:
-                if not eligible:
+            candidate_sets = [("Openverse", _search(terms_try)), ("Wikimedia Commons", _wikimedia_search(terms_try))]
+            for api_name, results in candidate_sets:
+                for r in results:
+                    lic = str(r.get("license") or "").lower()
+                    if lic not in ALLOWED_LICENSES:
+                        continue
+                    if not _relevant(terms_try, r):
+                        continue
+                    creator = str(r.get("creator") or "").strip()
+                    landing = str(r.get("foreign_landing_url") or "").strip()
+                    url = str(r.get("url") or "").strip()
+                    if not creator or not landing.startswith("https://") or not url.startswith("https://"):
+                        continue
+                    if url in used_urls:
+                        continue
+                    dest = media_dir / f"{int(item.get('rank', 1)):02d}.jpg"
+                    got = _download(url, dest)
+                    if not got:
+                        continue
+                    w, h, sha = got
+                    rel = dest.relative_to(work).as_posix()
+                    attribution = f"{creator} • {lic.upper()} {r.get('license_version') or ''} • {api_name}".strip()
+                    chosen = {
+                        "path": rel,
+                        "type": "photo",
+                        "source_api": api_name,
+                        "source": r.get("source") or api_name,
+                        "title": r.get("title") or "",
+                        "creator": creator,
+                        "license": lic,
+                        "license_version": r.get("license_version") or "",
+                        "license_url": r.get("license_url") or "",
+                        "foreign_landing_url": landing,
+                        "download_url": url,
+                        "width": w,
+                        "height": h,
+                        "sha256": sha,
+                        "attribution": attribution,
+                        "event_specific": False,
+                        "label": "RIGHTS-CLEARED PHOTO • ILLUSTRATIVE / ARCHIVE",
+                        "evidence": f"{api_name} API result at run time; explicit license in allowlist; downloaded and decoded by pipeline",
+                    }
                     break
-                lic = str(r.get("license") or "").lower()
-                if lic not in ALLOWED_LICENSES:
-                    continue
-                if not _relevant(terms_try, r):
-                    continue
-                creator = str(r.get("creator") or "").strip()
-                landing = str(r.get("foreign_landing_url") or "").strip()
-                url = str(r.get("url") or "").strip()
-                if not creator or not landing.startswith("https://") or not url.startswith("https://"):
-                    continue
-                if url in used_urls:
-                    continue
-                dest = media_dir / f"{int(item.get('rank', 1)):02d}.jpg"
-                got = _download(url, dest)
-                if not got:
-                    continue
-                w, h, sha = got
-                rel = dest.relative_to(work).as_posix()
-                attribution = f"{creator} • {lic.upper()} {r.get('license_version') or ''} • {r.get('source') or 'Openverse'}".strip()
-                chosen = {
-                    "path": rel,
-                    "type": "photo",
-                    "source_api": "Openverse",
-                    "source": r.get("source") or "",
-                    "title": r.get("title") or "",
-                    "creator": creator,
-                    "license": lic,
-                    "license_version": r.get("license_version") or "",
-                    "license_url": r.get("license_url") or "",
-                    "foreign_landing_url": landing,
-                    "download_url": url,
-                    "width": w,
-                    "height": h,
-                    "sha256": sha,
-                    "attribution": attribution,
-                    "event_specific": False,
-                    "label": "RIGHTS-CLEARED PHOTO • ILLUSTRATIVE / ARCHIVE",
-                    "evidence": "Openverse API result at run time; explicit license in allowlist; downloaded and decoded by pipeline",
-                }
-                break
+                if chosen:
+                    break
             if chosen:
                 break
-            time.sleep(1.0)
-        time.sleep(2.2)
+            time.sleep(0.8)
+        time.sleep(1.4)
         if chosen:
             used_urls.add(chosen["download_url"])
             item["media"] = chosen
@@ -217,7 +290,7 @@ def resolve_media(brief: dict, work: Path, out_dir: Path, ledger_path: Path) -> 
     ledger["media"] = media_ledger
     ledger["media_policy"] = {
         "allowed_licenses": sorted(ALLOWED_LICENSES),
-        "source": "Openverse API",
+        "source": "Openverse API and Wikimedia Commons API",
         "publisher_media_used": False,
         "note": "Real photos are illustrative/archive unless explicitly matched to the event; every entry carries creator, license URL, landing URL, download URL and SHA-256.",
     }
