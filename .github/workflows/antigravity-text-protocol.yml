@@ -1,0 +1,24 @@
+name: Isolated Antigravity text-only protocol regression
+on:
+  push:
+    branches: [test/antigravity-headless-text]
+    paths: [local_automation/test-once.json]
+permissions:
+  contents: read
+concurrency:
+  group: isolated-antigravity-text-protocol
+  cancel-in-progress: false
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -q pytest
+      - run: python -m pytest -q local_automation/tests/test_antigravity_text.py
+# No agy CLI, user credentials, inference, source downloads or publication in CI.
