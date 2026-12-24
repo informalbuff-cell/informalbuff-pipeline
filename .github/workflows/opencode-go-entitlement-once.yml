@@ -1,0 +1,45 @@
+name: opencode-go-entitlement-once
+on:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths: ['cloud/v2/tests/opencode-entitlement-once.marker']
+permissions:
+  contents: read
+concurrency:
+  group: opencode-go-entitlement-read-only-once
+  cancel-in-progress: false
+jobs:
+  entitlement:
+    if: github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check existing secret presence and documented Go entitlement only
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs):return None
+          names=("OPENCODE_GO_API_KEY","OPENCODE_API_KEY")
+          values={n:os.environ.get(n,"").strip() for n in names}
+          result={n+"_present":bool(values[n]) for n in names}
+          result["go_usage_endpoint_entitled"]=False
+          result["all_usage_meters_ok"]=False
+          key=next((values[n] for n in names if values[n]),"")
+          if key:
+              try:
+                  req=urllib.request.Request("https://opencode.ai/inference/go/v1/usage",
+                      headers={"Authorization":"Bearer "+key,"User-Agent":"InformalBuff-Entitlement-Check/1.0","Accept":"application/json"},method="GET")
+                  opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+                  with opener.open(req,timeout=15) as res:
+                      data=json.loads(res.read(65536))
+                      usage=data.get("usage") if isinstance(data,dict) else None
+                      result["go_usage_endpoint_entitled"]=(res.status==200 and isinstance(usage,dict) and all(isinstance(usage.get(k),dict) for k in ("rolling","weekly","monthly")))
+                      result["all_usage_meters_ok"]=(result["go_usage_endpoint_entitled"] and all(usage[k].get("status")=="ok" for k in ("rolling","weekly","monthly")))
+              except Exception:
+                  pass
+          print(json.dumps(result,sort_keys=True))
+          PY
