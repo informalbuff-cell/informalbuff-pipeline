@@ -1,0 +1,8 @@
+{
+  "request_id": "actual-facts-only-source-enrichment-20261224-1101",
+  "publishing_disabled": true,
+  "media_fetch_disabled": true,
+  "raw_artifacts_disabled": true,
+  "quota_guard_required": true,
+  "scope": "ten-story verified atom capacity only"
+}
