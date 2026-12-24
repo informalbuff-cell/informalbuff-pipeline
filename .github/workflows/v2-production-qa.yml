@@ -61,6 +61,9 @@ jobs:
         id: edition
         run: |
           EDITION="${{ github.event.inputs.edition }}"
+          if [ -z "$EDITION" ]; then
+            EDITION="$(python3 -c 'import json; print(json.load(open("cloud/v2/qa_requests/current.json"))["edition"])')"
+          fi
           case "$EDITION" in morning|evening) ;; *) echo "invalid edition"; exit 2 ;; esac
           echo "edition=$EDITION" >> "$GITHUB_OUTPUT"
 

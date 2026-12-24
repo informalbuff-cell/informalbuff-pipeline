@@ -1,7 +1,7 @@
 {
   "edition": "evening",
-  "requested_at": "2026-12-24T07:00:00+00:00",
-  "request_id": "evening-scene-hotfix",
+  "requested_at": "2026-12-24T07:15:00+00:00",
+  "request_id": "evening-scene-hotfix-2",
   "publishing_disabled": true,
   "note": "Isolated feature-branch QA request. No live publishing."
 }
