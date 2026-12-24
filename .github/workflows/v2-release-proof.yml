@@ -1,0 +1,72 @@
+name: v2-release-proof
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths: [cloud/v2/qa_requests/adam-proof.json]
+permissions:
+  contents: read
+concurrency:
+  group: v2-release-proof
+  cancel-in-progress: false
+jobs:
+  evening:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python -m pip install -q -r cloud/v2/requirements.txt cryptography==45.0.7
+      - name: Install pinned existing approved voice
+        run: |
+          mkdir -p "$RUNNER_TEMP/kokoro"
+          curl -fsSL -o "$RUNNER_TEMP/kokoro/kokoro-v1.0.int8.onnx" https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx
+          curl -fsSL -o "$RUNNER_TEMP/kokoro/voices-v1.0.bin" https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin
+          echo "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c  $RUNNER_TEMP/kokoro/kokoro-v1.0.int8.onnx" | sha256sum -c -
+          echo "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  $RUNNER_TEMP/kokoro/voices-v1.0.bin" | sha256sum -c -
+          echo "KOKORO_MODEL_DIR=$RUNNER_TEMP/kokoro" >> "$GITHUB_ENV"
+      - name: Install verified local quality model
+        run: bash cloud/v2/install_quality_model.sh "$RUNNER_TEMP/quality-model" 4b
+      - name: Short and long-form release QA only (no public content, no posts)
+        env:
+          FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
+          INFORMALBUFF_PUBLISHING_ENABLED: "false"
+        run: |
+          mkdir -p out
+          set +e
+          python cloud/v2/run_live.py --out out/evening --quality-model > "$RUNNER_TEMP/short-render-private.log" 2>&1
+          SHORT=$?
+          LONG=2
+          if test -f out/evening/work/live-brief.json; then
+            python cloud/v2/run_long.py --from-live out/evening --out out/evening-long --quality-model > "$RUNNER_TEMP/long-render-private.log" 2>&1
+            LONG=$?
+          fi
+          python cloud/v2/proof_metrics.py
+          python -c 'import json,pathlib; paths=list(pathlib.Path("out").glob("*/qa-summary-public.json")); print(json.dumps([json.loads(p.read_text()) for p in paths],indent=2))'
+          echo "short=$SHORT long=$LONG"
+          test "$SHORT" = 0 && test "$LONG" = 0
+      - name: Encrypt only final samples to owner recipient (no plaintext upload)
+        if: always()
+        run: python cloud/v2/encrypt_proof.py
+      - name: Upload recipient-encrypted proof only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informalbuff-recipient-encrypted-proof-${{ github.run_id }}
+          retention-days: 1
+          if-no-files-found: warn
+          path: out/proof.enc
+      - name: Upload only sanitized machine-readable summaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informalbuff-release-proof-summary-${{ github.run_id }}
+          retention-days: 1
+          if-no-files-found: warn
+          path: out/*/qa-summary-public.json
