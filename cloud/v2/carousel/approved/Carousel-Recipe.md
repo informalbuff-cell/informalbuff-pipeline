@@ -1,0 +1,13 @@
+# InformalBuff mixed-media carousel
+Reference: https://www.instagram.com/p/DhQv75-oAaq/ (bestapps.ai, 10 slides visually inspected on Dec 23, 2026). Cover uses a large headline and motion, eight evidence cards have embedded demonstrations, and last card has a direct CTA. Public counters observed: 169 likes, 183 comments; no reach or retention evidence. Browser media download was canceled, so do not represent this as a frame-by-frame audit.
+## Our reusable format
+One story per carousel; 4:5 1080×1350; 5–8 cards (maximum as publishing channel supports). 01: curiosity hook with short, real motion; 02–04: one visual proof per slide, concise headline; 05: impact, what it does not mean, save/share. Optional genuine primary source clips, photo, map, chart, or original diagram. The two demo slides are silent 8-second MP4s for sound-off reading; the remaining slides are JPGs. Publish only after explicit approval. Preserve an independently editable vertical reel from the same verified story, but do not replace it with the carousel.
+## Rights and fact gates
+- News source: https://www.jpl.nasa.gov/news/nasas-roman-coronagraph-achieves-key-goal/ (Dec 22, 2026).
+- Slide 1: NASA/Francis Reddy, 2026 archive: https://science.nasa.gov/svs/drone-footage-of-the-nancy-grace-roman-space-telescope-fully-deployed/ .
+- Slide 2: NASA/Sophia Roberts and Scott Wiessinger, Jan 2025 archive: https://science.nasa.gov/svs/roman-space-telescopes-coronagraph-instrument-arrives-to-goddard-space-flight-center/ .
+- Slide 3: published NASA/JPL calibration visual; slide 4 is an original schematic, not data; slide 5 is original text.
+- NASA media usage https://www.nasa.gov/nasa-brand-center/images-and-media/ ; respect third-party rights, trademark and endorsement limits. Archive clips never imply they depict the new test. Recheck permissions before publication.
+## Repeatable process
+Select one high-relevance verified story; make a proof list and rights ledger; draft a reveal sequence; create 1080×1350 cards in Python/Pillow; render motion with FFmpeg; ensure all cards are readable without audio. Save per-card assets and caption, verify first/middle/last frames, dimensions, clips and source labels. Compare saves, shares, reach and swipe-related signals (where available) against other posts, not inferred from likes. No paid image or video models. No live pipeline changes.
+Suggested caption: NASA says Roman’s coronagraph met a key starlight-suppression target in testing. Here’s how the hardware works, and what it could enable. This is a technology milestone, not a new planet detection. Archive footage credited on the slides. Source: NASA/JPL, Dec 22, 2026. Save this explainer for later.

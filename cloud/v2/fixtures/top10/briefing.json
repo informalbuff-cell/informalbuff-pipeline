@@ -1,0 +1,117 @@
+{
+  "edition": "23 DEC 2026 • EVENING EDITION",
+  "intro": "Ten stories to know, from India and around the world.",
+  "outro": "That's your evening briefing. Stay curious.",
+  "items": [
+    {
+      "category": "INDIA • HEALTH",
+      "head": "RARE DISEASES",
+      "big": "68",
+      "unit": "CONDITIONS COVERED",
+      "sub": "Five conditions added to national policy",
+      "spoken": "India's rare disease policy adds five conditions, taking coverage to sixty-eight.",
+      "source": "PIB • 22 DEC",
+      "url": "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2352965&lang=9&reg=1",
+      "visual": "health"
+    },
+    {
+      "category": "SPORT • CRICKET",
+      "head": "INDIA WINS OPENER",
+      "big": "5",
+      "unit": "WICKETS",
+      "sub": "India vs Sri Lanka • Rajkot T20",
+      "spoken": "India beat Sri Lanka by five wickets in their Rajkot T20 opener.",
+      "source": "ICC • 23 DEC",
+      "url": "https://www.icc-cricket.com/tournaments/icc-cricket-world-cup-2027/news/india-spinner-reveals-cwc27-goal-after-frustrating-period",
+      "visual": "cricket"
+    },
+    {
+      "category": "INDIA • AGRICULTURE",
+      "head": "SATELLITES FOR FARMS",
+      "big": "12",
+      "unit": "STATES AND TERRITORIES",
+      "sub": "Satellite-backed crop assessment for insurance",
+      "spoken": "ISRO supports twelve states and territories with satellite data for farm insurance.",
+      "source": "PIB • 23 DEC",
+      "url": "https://www.pib.gov.in/PressReleseDetailm.aspx?PRID=2353741&lang=1&reg=3",
+      "visual": "farm"
+    },
+    {
+      "category": "CLIMATE • FORECAST",
+      "head": "EL NIÑO NEARS PEAK",
+      "big": "JAN",
+      "unit": "2027 FORECAST",
+      "sub": "Weather impacts expected to persist into 2027",
+      "spoken": "The WMO says exceptional El Niño is nearing its peak, with impacts into twenty twenty-seven.",
+      "source": "WMO • 22 DEC",
+      "url": "https://wmo.int/media/news/exceptional-el-nino-nears-its-peak-impacts-will-persist-2027",
+      "visual": "climate"
+    },
+    {
+      "category": "INDIA • INDUSTRY",
+      "head": "FACTORY SITE ACCESS",
+      "big": "4,298",
+      "unit": "INDUSTRIAL PARKS MAPPED",
+      "sub": "Industrial Land Bank • government update",
+      "spoken": "India reports over four thousand industrial parks mapped to simplify factory site selection.",
+      "source": "PIB • 22 DEC",
+      "url": "https://www.pib.gov.in/PressNoteDetails.aspx?ModuleId=3&NoteId=161169&lang=1&reg=3",
+      "visual": "industry"
+    },
+    {
+      "category": "TECH • UNITED KINGDOM",
+      "head": "AI CABINET COMMITTEE",
+      "big": "FIRST",
+      "unit": "CABINET AI COMMITTEE",
+      "sub": "First cabinet committee meeting • Dec 21",
+      "spoken": "Britain's first AI cabinet committee puts security and infrastructure resilience on the agenda.",
+      "source": "UK GOV • 22 DEC",
+      "url": "https://www.gov.uk/government/news/pm-chairs-first-cabinet-committee-on-artificial-intelligence-at-downing-street-monday-21-december",
+      "visual": "ai"
+    },
+    {
+      "category": "TRADE • EUROPE",
+      "head": "BATTERY RULES CHANGE",
+      "big": "01 JAN",
+      "unit": "2027",
+      "sub": "New EU–UK origin rules • temporary flexibilities",
+      "spoken": "New EU–UK battery origin rules begin January first, with temporary flexibilities.",
+      "source": "EU COMMISSION • 22 DEC",
+      "url": "https://taxation-customs.ec.europa.eu/news/eu-uk-trade-and-cooperation-agreement-tca-2026-12-22_en",
+      "visual": "battery"
+    },
+    {
+      "category": "WORLD • HUMANITARIAN",
+      "head": "UNITED NATIONS APPEAL",
+      "big": "$4.6B",
+      "unit": "AID SOUGHT",
+      "sub": "Humanitarian appeal for Palestinian aid",
+      "spoken": "The United Nations seeks four-point-six billion dollars for Palestinian humanitarian aid.",
+      "source": "UN • 22 DEC",
+      "url": "https://www.un.org/en/worsening-conditions-gaza-west-bank-require-46-billion-aid-un",
+      "visual": "aid"
+    },
+    {
+      "category": "SPACE • DISCOVERY",
+      "head": "CUTTING STARLIGHT",
+      "big": "10M×",
+      "unit": "STARLIGHT SUPPRESSION",
+      "sub": "Roman coronagraph milestone • technology test",
+      "spoken": "NASA's Roman telescope instrument suppresses starlight by more than ten million times.",
+      "source": "NASA/JPL • 22 DEC",
+      "url": "https://www.jpl.nasa.gov/news/nasas-roman-coronagraph-achieves-key-goal/",
+      "visual": "star"
+    },
+    {
+      "category": "ENERGY • EUROPE",
+      "head": "HYDROGEN RULES",
+      "big": "01 FEB",
+      "unit": "FEEDBACK DEADLINE",
+      "sub": "Consultation open • draft rules, not adopted",
+      "spoken": "Europe is seeking feedback on proposed hydrogen rules by February first.",
+      "source": "EU COMMISSION • 22 DEC",
+      "url": "https://energy.ec.europa.eu/news/hydrogen-delegated-regulations-commission-launches-call-feedback-revised-rules-2026-12-22_en",
+      "visual": "hydrogen"
+    }
+  ]
+}

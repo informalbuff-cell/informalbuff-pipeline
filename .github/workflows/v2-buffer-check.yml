@@ -1,0 +1,35 @@
+name: v2-buffer-check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read-only Buffer account/channel check (no uploads or posts)
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+        run: |
+          mkdir -p out
+          set +e
+          python cloud/v2/publishing/buffer_live.py --check > out/buffer-check.json
+          RC=$?
+          cat out/buffer-check.json
+          echo "buffer_check_exit=$RC" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Upload Buffer integration summary (1 day)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informalbuff-buffer-check-${{ github.run_id }}
+          retention-days: 1
+          path: out/buffer-check.json

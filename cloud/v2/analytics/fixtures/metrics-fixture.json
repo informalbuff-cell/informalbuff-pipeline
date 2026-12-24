@@ -1,0 +1,11 @@
+{
+  "generated_at": "2026-12-23T21:00:00+05:30",
+  "source": "FIXTURE_ONLY — no Buffer Insights API call",
+  "editions": [
+    {"edition_id": "2026-12-23-evening", "slot": "evening", "variant": "metric_first", "channel": "instagram", "age_hours": 24, "views": 12000, "engagements": 720, "shares": 110, "follower_growth": 45, "captured_at": "2026-12-24T21:00:00+05:30", "stale": false},
+    {"edition_id": "2026-12-23-evening", "slot": "evening", "variant": "metric_first", "channel": "instagram", "age_hours": 72, "views": 30000, "engagements": 1800, "shares": 260, "follower_growth": 95, "captured_at": "2026-12-26T21:00:00+05:30", "stale": false},
+    {"edition_id": "2026-12-23-evening", "slot": "evening", "variant": "metric_first", "channel": "facebook", "age_hours": 24, "views": 8000, "engagements": 360, "shares": 70, "follower_growth": 20, "captured_at": "2026-12-24T21:00:00+05:30", "stale": false},
+    {"edition_id": "2026-12-23-morning", "slot": "morning", "variant": "evidence_first", "channel": "instagram", "age_hours": 24, "views": 9000, "engagements": 450, "shares": 60, "follower_growth": 30, "captured_at": "2026-12-24T09:00:00+05:30", "stale": false},
+    {"edition_id": "2026-12-23-evening", "slot": "evening", "variant": "metric_first", "channel": "youtube", "age_hours": 24, "views": null, "engagements": null, "shares": null, "follower_growth": null, "captured_at": null, "stale": true}
+  ]
+}
