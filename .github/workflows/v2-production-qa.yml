@@ -9,6 +9,10 @@ on:
         default: morning
         type: choice
         options: [morning, evening]
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths:
+      - cloud/v2/qa_requests/current.json
 
 permissions:
   contents: read

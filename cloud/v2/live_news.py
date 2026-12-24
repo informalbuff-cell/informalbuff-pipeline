@@ -391,7 +391,7 @@ def classify_scene(title: str, countries: list[str]) -> str:
         return "console"
     if _has(t, ("iphone", "ios", "android", "phone", "patch", "vulnerability", "security update", "flaw")):
         return "phone"
-    if _has(t, ("crypto", "bitcoin", "token", "venture", "sheikh", "blockchain", "stablecoin")):
+    if _has(t, ("crypto", "bitcoin", "token", "venture", "blockchain", "stablecoin")):
         return "crypto"
     if _has(t, ("epstein", "files", "transparency", "reporter", "investigation", "documents", "leak")):
         return "documents"

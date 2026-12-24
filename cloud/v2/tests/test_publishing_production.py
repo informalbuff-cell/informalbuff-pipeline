@@ -91,6 +91,8 @@ def test_media_resolver_blocks_noncommercial_and_matches_terms():
     assert media_resolver.parse_wikimedia_license("CC BY-NC 4.0") is None
     assert media_resolver.parse_wikimedia_license("Public domain")[0] == "pdm"
     assert media_resolver.query_terms({"head": "NASA prepares fleet of lunar drones for ambitious 2028 Moon mission", "visual_scene": "space"}) == ["moon", "nasa"]
+    from live_news import classify_scene
+    assert classify_scene("Former Bangladesh PM Sheikh Hasina plans to end exile in India, return home", ["Bangladesh", "India"]) == "map_geo"
 
 
 def test_publish_dry_run_makes_no_live_plan(tmp_path, monkeypatch):
