@@ -8,7 +8,7 @@
 | Short live-news render | Implemented; local QA passed | `cloud/v2/run_live.py` gate report |
 | Evening 16:9 long-form | Implemented; local QA passed (5–8 min target) | `cloud/v2/run_long.py` gate report |
 | Cloud QA (morning + evening) | Passed on the feature branch with publishing disabled. Morning run `51503835948` (67.4 s, 3 rights-cleared photos, 10/10 sources); evening run `51521314205` (short + 5–8 min long-form, 10/10 sources, QA_PASSED True) | GitHub Actions artifacts, private 1-day retention |
-| Buffer channels | Real read-only check implemented; account check needs the repository secret and a run | `v2-buffer-check.yml` output |
+| Buffer channels | Read-only official GraphQL check passed (run `51523468484`): organization `6b2bdf06b71f70aa39a24889`, Instagram `informal.buff`, Facebook `Informal Buff`, YouTube `Informal Buff` all matched, unlocked, queues unpaused; scopes include Instagram publish, Page posts and YouTube upload. No upload/post made. | GitHub Actions `v2-buffer-check` log |
 | Buffer media upload/posts | Implemented behind `live=True` + env gate; **never run** | `publishing/buffer_live.py`; dry-run tests only |
 | YouTube long-form OAuth | Implemented; credentials `YT_CLIENT_ID`, `YT_CLIENT_SECRET`, `YT_REFRESH_TOKEN` are **not present** in repository secrets | `v2-production-qa` does not call YouTube; manual YouTube Studio fallback documented below |
 | One scheduler | `schedule.py` defines IST/UTC slots + idempotency; no new cron is active because live publishing is disabled | Existing `reels-cloud` remains the only active Telegram scheduler |
