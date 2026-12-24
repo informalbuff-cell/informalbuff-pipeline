@@ -1,8 +1,8 @@
 {
-  "request_id": "corroboration-first-actual-source-proof-20261224-1253",
+  "request_id": "adaptive-quota-source-proof-20261224-1307",
   "publishing_disabled": true,
   "media_fetch_disabled": true,
   "raw_artifacts_disabled": true,
   "quota_guard_required": true,
-  "scope": "paired-event-first acquisition before primary detail, official reverse anchor discovery; one bounded source-only proof"
+  "scope": "one conditional adaptive source proof, 65 base and hard 120 total confirmed free API, minimum remaining reserve 1000, no paid inference"
 }
