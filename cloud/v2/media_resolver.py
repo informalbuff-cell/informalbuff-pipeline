@@ -56,8 +56,8 @@ def query_terms(item: dict) -> list[str]:
     if scene == "map_weather":
         t = title.lower()
         if "flood" in t or "detour" in t:
-            return [w for w in (country, "flood", "road") if w]
-        return [w for w in (country, "winter", "storm") if w]
+            return ["flood", "road"]
+        return ["winter", "storm"]
     if scene == "parliament":
         return ["parliament", "building"]
     if scene == "phone":
@@ -67,7 +67,7 @@ def query_terms(item: dict) -> list[str]:
     if scene == "data_breach":
         return ["cash", "machine", "atm"]
     if scene == "trade_chip":
-        return [w for w in (country, "semiconductor", "chip") if w]
+        return ["semiconductor", "chip"]
     if scene == "space":
         t = title.lower()
         if "moon" in t or "lunar" in t:
@@ -148,42 +148,48 @@ def parse_wikimedia_license(short: str) -> tuple[str, str, str] | None:
 
 
 def _wikimedia_search(terms: list[str]) -> list[dict]:
-    params = {
-        "action": "query", "format": "json", "generator": "search", "gsrnamespace": "6",
-        "gsrsearch": " ".join(terms) + " filetype:bitmap", "gsrlimit": "8",
-        "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": "1600",
-    }
-    try:
-        req = urllib.request.Request(COMMONS + "?" + urllib.parse.urlencode(params), headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=30) as r:
-            d = json.load(r)
-    except Exception as exc:
-        print(f"[media] Wikimedia Commons search failed for {terms}: {type(exc).__name__}", flush=True)
-        return []
-    out = []
-    for page in ((d.get("query") or {}).get("pages") or {}).values():
-        ii = (page.get("imageinfo") or [{}])[0]
-        mime = str(ii.get("mime") or "")
-        if mime not in ("image/jpeg", "image/png"):
+    out: list[dict] = []
+    for query in (" ".join(terms) + " filetype:bitmap", " ".join(terms)):
+        params = {
+            "action": "query", "format": "json", "generator": "search", "gsrnamespace": "6",
+            "gsrsearch": query, "gsrlimit": "8",
+            "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": "1600",
+        }
+        try:
+            req = urllib.request.Request(COMMONS + "?" + urllib.parse.urlencode(params), headers={"User-Agent": UA, "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                d = json.load(r)
+        except Exception as exc:
+            print(f"[media] Wikimedia Commons search failed for {query}: {type(exc).__name__}", flush=True)
             continue
-        md = ii.get("extmetadata") or {}
-        short = str((md.get("LicenseShortName") or {}).get("value") or "")
-        parsed = parse_wikimedia_license(short)
-        if not parsed:
+        if d.get("error"):
+            print(f"[media] Wikimedia Commons API error for {query}: {str(d['error'].get('code'))[:80]}", flush=True)
             continue
-        lic, ver, lic_url = parsed
-        creator = _strip_html(str((md.get("Artist") or {}).get("value") or "")) or str(ii.get("user") or "").strip()
-        landing = str(ii.get("descriptionurl") or "").strip()
-        url = str(ii.get("thumburl") or ii.get("url") or "").strip()
-        if not creator or not landing.startswith("https://") or not url.startswith("https://"):
-            continue
-        out.append({
-            "id": page.get("pageid"), "title": page.get("title") or "", "creator": creator,
-            "license": lic, "license_version": ver, "license_url": lic_url,
-            "foreign_landing_url": landing, "url": url, "source": "Wikimedia Commons",
-            "description": _strip_html(str((md.get("ImageDescription") or {}).get("value") or "")),
-            "tags": [], "source_api": "Wikimedia Commons",
-        })
+        for page in ((d.get("query") or {}).get("pages") or {}).values():
+            ii = (page.get("imageinfo") or [{}])[0]
+            mime = str(ii.get("mime") or "")
+            if mime not in ("image/jpeg", "image/png"):
+                continue
+            md = ii.get("extmetadata") or {}
+            short = str((md.get("LicenseShortName") or {}).get("value") or "")
+            parsed = parse_wikimedia_license(short)
+            if not parsed:
+                continue
+            lic, ver, lic_url = parsed
+            creator = _strip_html(str((md.get("Artist") or {}).get("value") or "")) or str(ii.get("user") or "").strip()
+            landing = str(ii.get("descriptionurl") or "").strip()
+            url = str(ii.get("thumburl") or ii.get("url") or "").strip()
+            if not creator or not landing.startswith("https://") or not url.startswith("https://"):
+                continue
+            out.append({
+                "id": page.get("pageid"), "title": page.get("title") or "", "creator": creator,
+                "license": lic, "license_version": ver, "license_url": lic_url,
+                "foreign_landing_url": landing, "url": url, "source": "Wikimedia Commons",
+                "description": _strip_html(str((md.get("ImageDescription") or {}).get("value") or "")),
+                "tags": [], "source_api": "Wikimedia Commons",
+            })
+        if out:
+            break
     return out
 
 

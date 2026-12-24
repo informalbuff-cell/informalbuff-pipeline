@@ -66,8 +66,8 @@ def media_bg(seg):
     return Image.fromarray(np.clip(arr, 0, 255).astype("uint8"), "RGB")
 
 
-def draw_wide_map(im, d, seg, p, accent):
-    x0, y0, x1, y1 = 680, 110, 1235, 610
+def draw_wide_map(im, d, seg, p, accent, box=None):
+    x0, y0, x1, y1 = box or (680, 110, 1235, 610)
     d.rectangle((x0, y0, x1, y1), fill=(4, 22, 32))
     selected = [r.MAP_BY_NAME[c] for c in (seg.get("map_countries") or []) if c in r.MAP_BY_NAME][:2]
     if not selected:
@@ -150,9 +150,8 @@ def build_base(seg, idx, total_stories, brief):
             draw_wide_ill = wide_illustration
             draw_wide_ill(im, d0, seg, 0.4, accent)
     d = ImageDraw.Draw(im)
-    # left text panel scrim for readability
+    # left text panel scrim for readability (ends before the right inset so labels are never clipped)
     d.rectangle((0, 0, 700, H), fill=(4, 14, 23))
-    d.rectangle((700, 0, 720, H), fill=(4, 14, 23))
     text(d, 44, 28, "INFORMALBUFF", 28, "bold", WHITE, 320)
     text(d, 676, 36, brief.get("date_label", ""), 18, "mono", MUTED, 240, "ra")
     d.line((44, 82, 676, 82), fill=(94, 124, 136), width=1)
@@ -161,7 +160,7 @@ def build_base(seg, idx, total_stories, brief):
         y = block(d, 44, 140, seg.get("head", ""), "display", 50, WHITE, 630, max_lines=3, line_gap=1.0, minsize=34)
         ctx = segment_context(seg)
         if ctx:
-            block(d, 44, max(300, y + 18), ctx, "body", 25, MUTED, 620, max_lines=5, line_gap=1.15, minsize=20)
+            block(d, 44, max(300, y + 18), ctx, "body", 24, MUTED, 620, max_lines=8, line_gap=1.15, minsize=20)
     elif seg["kind"] == "intro":
         text(d, 44, 104, "EVENING DOCUMENTARY BRIEFING", 22, "mono", accent, 620)
         text(d, 44, 152, "THE DAY IN 10 STORIES", 76, "display", WHITE, 630, minsize=46)
@@ -198,16 +197,16 @@ def cover(long_brief):
         im = wide_bg(accent, 7)
         d0 = ImageDraw.Draw(im)
         if seg.get("map_countries"):
-            draw_wide_map(im, d0, seg, .45, accent)
+            draw_wide_map(im, d0, seg, .45, accent, box=(680, 310, 1235, 560))
         else:
             wide_illustration(im, d0, seg, .45, accent)
     d = ImageDraw.Draw(im)
-    d.rectangle((0, 0, 1280, 220), fill=(4, 14, 23))
+    d.rectangle((0, 0, 1280, 300), fill=(4, 14, 23))
     d.rectangle((0, 560, 1280, 720), fill=(4, 14, 23))
     text(d, 48, 38, "INFORMALBUFF", 36, "bold", WHITE, 400)
     text(d, 1232, 48, long_brief.get("date_label", ""), 22, "mono", MUTED, 280, "ra")
     text(d, 48, 104, "EVENING DOCUMENTARY BRIEFING", 24, "mono", TEAL, 900)
-    text(d, 46, 152, "THE DAY IN 10 STORIES", 92, "display", WHITE, 1180, minsize=56)
+    text(d, 46, 152, "THE DAY IN 10 STORIES", 84, "display", WHITE, 1180, minsize=56)
     text(d, 48, 590, "CONTEXT  •  VERIFIED SOURCES  •  RIGHTS LEDGER", 24, "mono", TEAL, 1100)
     text(d, 48, 650, "PRIVATE QA  •  PUBLISHING DISABLED", 24, "bold", GOLD, 800)
     im.resize((1920, 1080), Image.Resampling.LANCZOS).save(P / "long-cover.jpg", quality=95)

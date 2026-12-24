@@ -646,7 +646,7 @@ def fact_block(d, item, accent):
     text(d, 38, 742, label, 68, "display", accent, 644, minsize=40)
     if item.get("media"):
         m = item["media"]
-        text(d, 40, 826, f"RIGHTS-CLEARED PHOTO  •  {m.get('license','').upper()} {m.get('license_version','')}  •  NOT EVENT FOOTAGE", 18, "mono", MUTED, 640)
+        text(d, 40, 826, f"ILLUSTRATIVE RIGHTS-CLEARED PHOTO  •  {m.get('license','').upper()} {m.get('license_version','')}  •  NOT EVENT FOOTAGE", 18, "mono", MUTED, 640)
     else:
         text(d, 40, 826, "ORIGINAL ILLUSTRATION  •  NO EVENT FOOTAGE", 18, "mono", MUTED, 640)
 
