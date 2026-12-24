@@ -267,7 +267,7 @@ def test_independent_identity_rejection_never_creates_enriched_atom():
     item={"rank":1,"head":"Australia flood warning city river rainfall","published_at":"2026-12-24T08:00:00Z","evidence":[{"id":"p","origin":"primary","excerpt":"Primary verified event evidence about the Australian river flood warning for residents."}],"publisher":"Primary"}
     group={"item":item,"importance":85,"secondary":[{"headline":"Australia river flood warning after rainfall","published_at":"2026-12-24T09:00:00Z","evidence":[{"id":"s","origin":"enrichment","same_event_verified":False,"excerpt":"Separate reported flood event in another city despite a superficially similar headline."}]}]}
     class Model:
-        def complete(self,system,payload,max_tokens,schema):return {"same_event":False}
+        def complete_constrained(self,system,payload,max_tokens,schema):return {"same_event":False}
     counts={}
     result=e.approve_secondary(Model(),group,counts)
     assert len(result["evidence"])==1 and counts["secondary_identity_rejected"]==1
