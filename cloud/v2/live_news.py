@@ -271,11 +271,18 @@ def _spoken_title(title: str) -> str:
             s = right.strip()
     if ";" in s:
         s = s.split(";", 1)[0].strip()
-    if len(s.split()) > 13:
-        parts = [p.strip(" ,;") for p in re.split(r",\s+|\s+[—–-]\s+|\s+;\s+", s) if p.strip(" ,;")]
-        good = [p for p in parts if 5 <= len(p.split()) <= 13 and p.split()[-1].lower().strip(".,;:") not in {"to", "of", "and", "by", "in", "on", "for", "with", "from", "that", "the", "a", "an", "as", "at", "is", "are", "was", "were"}]
+    max_words = 10
+    if len(s.split()) > max_words:
+        parts = [p.strip(" ,;") for p in re.split(r",\s+|\s+[—–-]\s+|\s+;\s+|\s+as\s+|\s+to\s+|\s+for\s+", s) if p.strip(" ,;")]
+        good = [p for p in parts if 5 <= len(p.split()) <= max_words and p.split()[-1].lower().strip(".,;:") not in {"to", "of", "and", "by", "in", "on", "for", "with", "from", "that", "the", "a", "an", "as", "at", "is", "are", "was", "were"}]
         if good:
             s = max(good, key=len)
+    words = s.split()
+    if len(words) > max_words:
+        words = words[:max_words]
+        while len(words) > 5 and words[-1].lower().strip(".,;:") in {"to", "of", "and", "by", "in", "on", "for", "with", "from", "that", "the", "a", "an", "as", "at", "is", "are", "was", "were"}:
+            words = words[:-1]
+        s = " ".join(words)
     return s.rstrip(".!? ")
 
 
@@ -435,13 +442,13 @@ def extract_context_sentences(body: str, title: str, incipit: str, limit: int = 
 
 
 def _hook_phrase(title: str) -> str:
-    """Use a complete headline fragment: after a colon when available, else full."""
+    """Use a complete, short headline fragment: after a colon when available, else trimmed."""
     s = " ".join((title or "").split()).strip().strip("\"'“”")
     if ":" in s:
         left, right = s.split(":", 1)
         if len(right.split()) >= 5:
             s = right.strip()
-    return s.rstrip(".!? ")
+    return _spoken_title(s)
 
 
 def build_live_brief(out_path: Path) -> dict:
