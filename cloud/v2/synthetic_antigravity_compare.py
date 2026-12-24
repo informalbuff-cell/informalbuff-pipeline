@@ -107,8 +107,29 @@ ff("-y","-i",picture,"-i",normal,"-map","0:v","-map","1:a","-c:v","copy","-c:a",
 ff("-v","error","-i",video,"-f","null","-")
 p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(video)]))
 v,a=p["streams"];duration=float(p["format"]["duration"]);assert v["codec_name"]=="h264" and v["width"]==1080 and v["height"]==1920 and v["r_frame_rate"]=="30/1" and int(v["nb_frames"])==frames and a["codec_name"]=="aac" and abs(duration-frames/fps)<.15
-r=ff("-nostats","-i",video,"-filter_complex","ebur128=peak=true","-f","null","-")
-lufs=float(re.findall(r"Integrated loudness:\s*I:\s*([-\d.]+)\s*LUFS",r.stderr)[-1]);peak=float(re.findall(r"True peak:\s*Peak:\s*([-\d.]+)\s*dBFS",r.stderr)[-1]);assert -18<=lufs<=-14 and peak<=-1
+def measure():
+ r=ff("-nostats","-i",video,"-filter_complex","ebur128=peak=true","-f","null","-")
+ return float(re.findall(r"Integrated loudness:\s*I:\s*([-\d.]+)\s*LUFS",r.stderr)[-1]),float(re.findall(r"True peak:\s*Peak:\s*([-\d.]+)\s*dBFS",r.stderr)[-1])
+lufs,peak=measure()
+print(json.dumps({"stage":"initial_aac_measurement","lufs":lufs,"true_peak_dbfs":peak}),flush=True)
+if not (-18<=lufs<=-14 and peak<=-1):
+ # Actual AAC measurement can drift from WAV target. Re-normalize the narration-only original,
+ # explicitly constrain true peak and use dynamic loudness adjustment, then remux the existing picture.
+ ff("-y","-i",voice,"-af","loudnorm=I=-16:TP=-4.0:LRA=8:linear=false,aresample=48000,alimiter=limit=0.631:level=false:latency=true","-ar","48000","-ac","2","-c:a","pcm_s16le",normal)
+ ff("-y","-i",picture,"-i",normal,"-map","0:v","-map","1:a","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",video)
+ lufs,peak=measure()
+ print(json.dumps({"stage":"corrected_aac_measurement","lufs":lufs,"true_peak_dbfs":peak}),flush=True)
+if not (-18<=lufs<=-14 and peak<=-1):
+ # Correct actual measured deviation in dB with a peak ceiling; no claims that a failed output is eligible.
+ gain=max(-8,min(8,-16-lufs))
+ ff("-y","-i",normal,"-af",f"volume={gain:.2f}dB,alimiter=limit=0.631:level=false:latency=true","-ar","48000","-ac","2","-c:a","pcm_s16le",out/"corrected.wav")
+ ff("-y","-i",picture,"-i",out/"corrected.wav","-map","0:v","-map","1:a","-c:v","copy","-c:a","aac","-b:a","192k","-movflags","+faststart",video)
+ lufs,peak=measure()
+ print(json.dumps({"stage":"final_aac_measurement","lufs":lufs,"true_peak_dbfs":peak}),flush=True)
+assert -18<=lufs<=-14 and peak<=-1
+ff("-v","error","-i",video,"-f","null","-")
+p=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(video)]))
+v,a=p["streams"];duration=float(p["format"]["duration"]);assert v["codec_name"]=="h264" and v["width"]==1080 and v["height"]==1920 and v["r_frame_rate"]=="30/1" and int(v["nb_frames"])==frames and a["codec_name"]=="aac" and abs(duration-frames/fps)<.15
 # A private synthetic QA contact sheet is encrypted only, never uploaded as plaintext.
 from PIL import Image
 thumbs=sorted(out.glob("qa-*.jpg"))
