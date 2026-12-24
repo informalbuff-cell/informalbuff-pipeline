@@ -112,6 +112,7 @@ def _scene_relevant(item: dict, terms: list[str], result: dict) -> bool:
     scene=item.get("visual_scene")
     title=str(result.get("title") or "").lower()
     evidence=" ".join([title,str(result.get("description") or "").lower()])
+    if scene in {"weather","generic"}:return False
     if scene=="map_weather":
         places=item.get("map_countries") or []
         if len(places)!=1:return False
@@ -120,7 +121,7 @@ def _scene_relevant(item: dict, terms: list[str], result: dict) -> bool:
         if not any(re.search(r"\b"+re.escape(alias)+r"\b",evidence) for alias in aliases.get(place,[place])):return False
     if scene=="space" and any(word in str(item.get("head") or "").lower() for word in ("geomagnetic","solar storm","aurora")):
         if not any(word in title for word in ("solar","geomagnetic","aurora","coronal","sun")):return False
-        if any(word in title for word in ("dark cloud","thunderstorm","winter storm","rain cloud")):return False
+        if any(word in title for word in ("cloud","thunderstorm","winter storm","rain","hurricane")):return False
     return True
 
 def _search(terms: list[str]) -> list[dict]:

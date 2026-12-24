@@ -144,6 +144,12 @@ def main() -> int:
     editorial = quality.review_with_model("editorial", brief, enabled=args.quality_model)
     if editorial.get("passed"):
         brief = quality.apply_editorial_order(brief, editorial)
+        # Select a high-importance, visually meaningful lead; never promote low-value filler for a cover.
+        if brief["items"][0].get("visual_scene")=="generic":
+            lead=next((i for i in brief["items"] if i.get("visual_scene")!="generic" and i.get("editorial_importance",0)>=70),None)
+            if lead:
+                order=[lead]+[i for i in brief["items"] if i is not lead]
+                brief["items"]=[dict(i,rank=n) for n,i in enumerate(order,1)]
         brief["hook"] = f"{live_news._hook_phrase(str(brief['items'][0]['head']))}. Ten stories in one minute."
         (work / "live-brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=2)+"\n")
     cover_verdict=quality.review_cover_hook(brief["items"][0],enabled=args.quality_model)
@@ -352,6 +358,9 @@ def main() -> int:
     qa["technical_passed"] = qa["passed"]
     qa["media_sha256"] = sha256(final)
     model_summary = quality.write_summary(out / "qa-summary-public.json", out.name, qa["technical_passed"], editorial, visual, attempts)
+    if "preselection_counts" in brief:
+        model_summary["preselection_counts"]=brief["preselection_counts"]
+        (out/"qa-summary-public.json").write_text(json.dumps(model_summary,indent=2)+"\n")
     qa["release_ready"] = qa["technical_passed"] and model_summary["model"]["passed"]
     if args.quality_model:
         qa["passed"] = qa["release_ready"]

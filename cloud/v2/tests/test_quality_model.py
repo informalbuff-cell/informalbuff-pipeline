@@ -204,3 +204,30 @@ def test_long_approved_set_rejects_unverified_text():
     item={"rank":1,"head":"City flood warning follows rainfall","verification":{"verified":True},"context_sentences":[],"approved_long_summary":"Unverified words"}
     result=q.approved_long_paraphrases({"items":[item]})
     assert not result["passed"] and not result["summaries"]
+
+def test_batch_editor_rejects_low_value_before_long_summary(monkeypatch):
+    context="The local agency warned residents about the rising river after heavy rainfall. Officials asked people near low-lying areas to follow updates and avoid roads covered by water. The forecast includes more rain and emergency responders are monitoring the situation. The city published its warning on the municipal website. Residents can check official information before traveling. Local officials said authorities would continue reviewing conditions throughout the day."
+    def item(rank,publisher,scene):
+        return {"rank":rank,"head":"City flood warning follows rainfall","spoken":"City flood warning follows rainfall","publisher":publisher,"category":"WEATHER","feed_topic":"environment","visual_scene":scene,"verification":{"verified":True},"context_sentences":[{"verified":True,"text":context}]}
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            assert "results" in schema["required"]
+            return {"results":[{"rank":1,"supported":True,"importance":90},{"rank":2,"supported":True,"importance":10}]}
+    calls=[]
+    def paraphrase(model,brief,min_words):
+        rank=brief["items"][0]["rank"];calls.append(rank)
+        return {"passed":False,"summaries":{},"rejection_counts":{"length":1}}
+    monkeypatch.setattr(q,"paraphrase_long",paraphrase)
+    counts={}
+    assert q.select_approved_candidates(Model(),[item(1,"A","weather"),item(2,"B","health")],counts)==[]
+    assert calls==[1] and counts["editorial_rejected"]==1 and counts["paraphrase_length"]==1
+
+def test_batch_missing_rank_falls_back_to_individual_guard():
+    context="The local agency warned residents about the rising river after heavy rainfall. Officials asked people near low-lying areas to follow updates and avoid roads covered by water. The forecast includes more rain and emergency responders are monitoring the situation. The city published its warning on the municipal website. Residents can check official information before traveling. Local officials said authorities would continue reviewing conditions throughout the day."
+    item={"rank":1,"head":"City flood warning follows rainfall","spoken":"City flood warning follows rainfall","publisher":"A","category":"WEATHER","verification":{"verified":True},"context_sentences":[{"verified":True,"text":context}]}
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            return {"results":[{"rank":99,"supported":True,"importance":90}]} if "results" in schema["required"] else {"supported":False,"importance":90}
+    counts={}
+    assert q.batch_screen_candidates(Model(),[item],counts)==[]
+    assert counts["batch_schema_fallback"]==1 and counts["editorial_rejected"]==1

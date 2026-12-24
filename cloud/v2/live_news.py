@@ -183,7 +183,7 @@ def _published_label(value: str) -> str:
     return dt.astimezone(IST).strftime("%d %b • %H:%M IST").upper()
 
 
-def select_live_stories(accept=None) -> list[dict]:
+def select_live_stories(accept=None,batch_accept=None) -> list[dict]:
     pool = _fetch_pool()
     print(f"[live] fresh candidate pool: {len(pool)}", flush=True)
     if len(pool) < 10:
@@ -194,13 +194,13 @@ def select_live_stories(accept=None) -> list[dict]:
     by_pub: dict[str, int] = {}
     attempts = 0
     for it in pool:
-        if len(chosen) >= 10 or attempts >= (QUALITY_ATTEMPTS if accept else ATTEMPTS):
+        if len(chosen) >= (36 if batch_accept else 10) or attempts >= (QUALITY_ATTEMPTS if accept or batch_accept else ATTEMPTS):
             break
         if sensitive_mass_attack(it.get("title") or ""):
             continue
         topic = it.get("topic") or "world"
         pub = (it.get("publisher") or "unknown").strip().lower()
-        if by_topic.get(topic, 0) >= MAX_PER_TOPIC or by_pub.get(pub, 0) >= MAX_PER_PUBLISHER:
+        if batch_accept is None and (by_topic.get(topic, 0) >= MAX_PER_TOPIC or by_pub.get(pub, 0) >= MAX_PER_PUBLISHER):
             continue
         if main_news.too_similar(it.get("title") or "", chosen):
             continue
@@ -238,6 +238,12 @@ def select_live_stories(accept=None) -> list[dict]:
         by_topic[topic] = by_topic.get(topic, 0) + 1
         by_pub[pub] = by_pub.get(pub, 0) + 1
         print(f"[live] verified {len(chosen):02d}: {story['title'][:80]}", flush=True)
+    if batch_accept is not None:
+        candidates=[story_to_item(st,i,strict_source=True) for i,st in enumerate(chosen,1)]
+        admitted=batch_accept(candidates)
+        if len(admitted)!=10:raise SystemExit("verified candidate pool did not produce ten fully approved stories; holding edition")
+        previous={i:st for i,st in enumerate(chosen,1)}
+        chosen=[dict(previous[item["rank"]],_accepted_item=item) for item in admitted]
     if len(chosen) != 10:
         raise SystemExit(f"only {len(chosen)} verified fresh stories; refusing to render")
     return chosen
@@ -447,14 +453,14 @@ def classify_scene(title: str, countries: list[str]) -> str:
         return "protest"
     if _has(t, ("nasa", "rover", "mars", "space", "telescope", "planet", "astronaut", "supermoon", "spacecraft", "satellite")):
         return "space"
+    if _has(t, ("hospital","health","medicine","medical","vaccine","disease","patients","public health","healthcare","hospice","palliative")):
+        return "health"
     if _has(t, ("molecule", "optical tweezer", "quantum", "spin-squeezed", "atom", "physics", "fossil", "teeth", "hominin", "ancient", "study", "scientists")):
         return "science"
     if _has(t, ("inflation", "federal reserve", "fed's", "fed", "interest rate", "central bank", "economy", "market", "stocks", "tariff", "oil price")):
         return "finance"
     if _has(t, ("parliament", "bill", "court", "supreme", "election", "president", "minister", "senate", "government", "policy", "referendum")):
         return "parliament"
-    if _has(t, ("hospital","health","medicine","medical","vaccine","disease","patients","public health","healthcare")):
-        return "health"
     if _has(t, ("power grid","electricity","power outage","energy","renewable","solar power","power station")):
         return "energy"
     if _has(t, ("railway","train","airport","airline","flight","transport","transit")):
@@ -548,6 +554,15 @@ def adjust_short_script_for_duration(brief: dict, total: float) -> bool:
         return False
     return before!=[str(i.get("spoken") or "") for i in items]
 
+def scene_category(scene: str) -> str:
+    return {
+        "health":"HEALTH","weather":"ENVIRONMENT","map_weather":"ENVIRONMENT","energy":"ENERGY",
+        "transport":"TRANSPORT","map_tanker":"SHIPPING","map_geo":"WORLD","trade_chip":"TECHNOLOGY",
+        "phone":"TECHNOLOGY","screen":"TECHNOLOGY","data_breach":"TECHNOLOGY","crypto":"BUSINESS","finance":"BUSINESS",
+        "space":"SCIENCE","science":"SCIENCE","parliament":"POLITICS","protest":"POLITICS","culture":"CULTURE",
+        "console":"GAMING","documents":"WORLD"
+    }.get(scene,"NEWS")
+
 def story_to_item(st: dict,i: int,strict_source=False) -> dict:
     title = " ".join((st.get("title") or "").split()).strip()
     publisher = st.get("publisher") or "Source"
@@ -567,7 +582,8 @@ def story_to_item(st: dict,i: int,strict_source=False) -> dict:
     context_sentences = ((st.get("verification") or {}).get("verified_context") or []) if strict_source else extract_context_sentences(body,title,st.get("incipit") or "")
     return {
         "rank": i,
-        "category": topic,
+        "category": scene_category(scene) if strict_source else topic,
+        "feed_topic": topic,
         "head": title,
         "spoken": spoken,
         "source": publisher,
@@ -585,14 +601,14 @@ def story_to_item(st: dict,i: int,strict_source=False) -> dict:
         "verification": {k:v for k,v in (st.get("verification") or {}).items() if k!="verified_context"},
     }
 
-def build_live_brief(out_path: Path, accept=None) -> dict:
-    stories = select_live_stories(accept) if accept else select_live_stories()
+def build_live_brief(out_path: Path, accept=None,batch_accept=None) -> dict:
+    stories = select_live_stories(accept,batch_accept) if accept or batch_accept else select_live_stories()
     now = _now()
     date_label = now.astimezone(IST).strftime("%d %b %Y").upper()
     items = [dict(st["_accepted_item"],rank=i) if "_accepted_item" in st else story_to_item(st,i) for i,st in enumerate(stories,1)]
     ensure_spoken_depth(items)
-    if accept is not None:
-        if len({i["visual_scene"] for i in items})<4 or max(i.get("editorial_importance",0) for i in items)<70:
+    if accept is not None or batch_accept is not None:
+        if len({i["visual_scene"] for i in items})<4 or max((i.get("editorial_importance",0) for i in items if i["visual_scene"]!="generic"),default=0)<70:
             raise SystemExit("verified candidate pool did not meet visual/editorial diversity; holding edition")
         if sum(len(i.get("approved_long_summary","").split()) for i in items)<620:
             raise SystemExit("verified long context too short; holding edition")

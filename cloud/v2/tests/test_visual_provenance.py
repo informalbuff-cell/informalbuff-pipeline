@@ -39,3 +39,10 @@ def test_illustration_topic_without_false_geography():
     assert classify_scene("Electricity network power outage reported",[])=="energy"
     assert classify_scene("Airport transport disruption reported",[])=="transport"
     assert verified_map_countries("Hospital announces new medical guidance","Australia experts commented","health")==[]
+
+def test_category_is_source_scene_not_feed_topic():
+    from live_news import scene_category
+    assert scene_category(classify_scene("Hospice announces patient care changes",[]))=="HEALTH"
+    assert scene_category(classify_scene("Parliament passes new bill",[]))=="POLITICS"
+    solar={"head":"Geomagnetic storm expected to produce auroras","visual_scene":"space"}
+    assert not _scene_relevant(solar,["solar","storm"],{"title":"Solar storm cloud photograph"})
