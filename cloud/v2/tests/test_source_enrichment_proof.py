@@ -60,7 +60,7 @@ def test_duplicate_atom_consolidated_and_unsupported_citation_removed():
         {"id":"p","origin":"primary","excerpt":"The agency confirmed a city flood warning for residents."},
         {"id":"s","origin":"enrichment","same_event_verified":True,"excerpt":"Officials reported the same city flood warning for residents."}]}
     class Model:
-        def complete(self,system,payload,max_tokens,schema):
+        def complete_constrained(self,system,payload,max_tokens,schema):
             if "atoms" in schema["required"]:
                 return {"atoms":[{"claim":"Officials issued a flood warning for residents","evidence_id":"p"},{"claim":"Officials issued a flood warning for residents","evidence_id":"s"}]}
             return {"results":[{"pair":0,"supported":True},{"pair":1,"supported":False}]}
@@ -264,8 +264,8 @@ def test_secondary_evidence_round_robin_preserves_multiple_approved_sources():
     assert sum(x["id"].startswith("b") for x in selected)==3
 
 def test_independent_identity_rejection_never_creates_enriched_atom():
-    item={"rank":1,"head":"Australia flood warning city river rainfall","published_at":"2026-12-24T08:00:00Z","evidence":[{"id":"p","origin":"primary","excerpt":"Primary verified event evidence."}],"publisher":"Primary"}
-    group={"item":item,"importance":85,"secondary":[{"headline":"Australia river flood warning after rainfall","published_at":"2026-12-24T09:00:00Z","evidence":[{"id":"s","origin":"enrichment","same_event_verified":False,"excerpt":"Separate event despite superficially similar headline."}]}]}
+    item={"rank":1,"head":"Australia flood warning city river rainfall","published_at":"2026-12-24T08:00:00Z","evidence":[{"id":"p","origin":"primary","excerpt":"Primary verified event evidence about the Australian river flood warning for residents."}],"publisher":"Primary"}
+    group={"item":item,"importance":85,"secondary":[{"headline":"Australia river flood warning after rainfall","published_at":"2026-12-24T09:00:00Z","evidence":[{"id":"s","origin":"enrichment","same_event_verified":False,"excerpt":"Separate reported flood event in another city despite a superficially similar headline."}]}]}
     class Model:
         def complete(self,system,payload,max_tokens,schema):return {"same_event":False}
     counts={}
