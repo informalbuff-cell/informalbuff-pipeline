@@ -3,7 +3,8 @@ Run in isolated network namespace after collection, using the existing pinned lo
 No public source, narration, or model output. Exact source and depth gates are mandatory.
 """
 from __future__ import annotations
-import argparse, copy, hashlib, json, os, re, socket, sys, tempfile, time
+import argparse, copy, hashlib, io, json, math, os, re, socket, sys, tempfile, time, urllib.request, urllib.parse
+import structured_atoms as sa
 from contextlib import redirect_stdout,redirect_stderr
 from unittest.mock import patch
 from datetime import datetime, timezone
@@ -45,10 +46,12 @@ def one_story(model,story,budget,now):
         for st in range(0,len(groups),2):
             chunk=groups[st:st+2]
             payload=[{"group":g["group"],"target_words":g["target_words"],"facts":[atoms[k]["claim"] for k in g["atom_ids"]]} for g in chunk]
-            schema={"type":"object","additionalProperties":False,"required":["sentences"],"properties":{"sentences":{"type":"array","minItems":len(chunk),"maxItems":len(chunk),"items":{"type":"object","additionalProperties":False,"required":["group","sentence"],"properties":{"group":{"type":"integer"},"sentence":{"type":"string","maxLength":340}}}}}}
+            schema={"type":"object","additionalProperties":False,"required":["sentences"],"properties":{"sentences":{"type":"array","minItems":len(chunk),"maxItems":len(chunk),"items":{"type":"object","additionalProperties":False,"required":["group","sentence"],"properties":{"group":{"type":"integer","enum":[g["group"] for g in chunk]},"sentence":{"type":"string","maxLength":340}}}}}}
             prompt=("Write natural concise English broadcast news narration from these independently supported factual clusters. Produce exactly one complete sentence per group, with the stated target length and all its supplied facts. No invented claim, impact, attribution, quotes, web links, padding, or repeated fact. Use original wording. JSON only, exact group IDs.")
             if failure:prompt+=" Previous attempt rejected: "+failure+". Correct that issue while preserving the full facts and all constraints."
-            raw=model.complete(prompt,[{"type":"text","text":json.dumps(payload,ensure_ascii=False)}],max_tokens=240,schema=schema)
+            try:raw=model.complete(prompt,[{"type":"text","text":json.dumps(payload,ensure_ascii=False)}],max_tokens=240,schema=schema)
+            except sa.StructuredReject:
+                failure="sentence_schema";break
             rows=raw.get("sentences") if isinstance(raw,dict) and set(raw)=={"sentences"} else None
             if not isinstance(rows,list) or len(rows)!=len(chunk) or any(not isinstance(x,dict) or set(x)!={"group","sentence"} or type(x["group"]) is not int or not isinstance(x["sentence"],str) for x in rows) or {x["group"] for x in rows}!={g["group"] for g in chunk}:
                 failure="sentence_schema";break
@@ -78,25 +81,37 @@ def one_story(model,story,budget,now):
 
 def short_script(model,story):
     facts=[{"id":a["id"],"claim":a["claim"]} for a in story["fact_atoms"]]
-    evidence={e["id"]:e for e in story["evidence"]}
+    evidence={e["id"]:e for e in story["evidence"]};atoms={a["id"]:a for a in story["fact_atoms"]}
     source_text=" ".join(e["excerpt"] for e in evidence.values())
-    schema={"type":"object","additionalProperties":False,"required":["text","atom_ids"],"properties":{"text":{"type":"string","maxLength":180},"atom_ids":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string"}}}}
-    raw=model.complete("Write one original 8-13-word English broadcast headline sentence from these verified facts only. Preserve attribution/uncertainty, no unsupported claim, no quote. Return text and exact used atom IDs as JSON.",[{"type":"text","text":json.dumps(facts,ensure_ascii=False)}],max_tokens=90,schema=schema)
-    if not isinstance(raw,dict) or set(raw)!={"text","atom_ids"} or not isinstance(raw["text"],str) or not isinstance(raw["atom_ids"],list):hold("short_schema")
-    text=raw["text"].strip();ids=raw["atom_ids"];atoms={a["id"]:a for a in story["fact_atoms"]}
-    if not 8<=v.words(text)<=13 or not text.endswith(".") or not 1<=len(ids)<=3 or len(set(ids))!=len(ids) or any(k not in atoms for k in ids) or re.search(r'https?://|["“”]',text):hold("short_format")
-    cites=[{"claim":atoms[k]["claim"],"evidence":[evidence[e]["excerpt"] for e in atoms[k]["evidence_ids"]]} for k in ids]
-    if q.numbers_with_units(text)-q.numbers_with_units(" ".join(t for c in cites for t in c["evidence"])):hold("short_numeric")
-    if q._word_ngrams(text,8)&q._word_ngrams(source_text,8):hold("short_copy")
-    checked=model.complete("Independent fact checker. Does the proposed single sentence explicitly reflect only the cited facts and their source excerpts, preserving attribution and uncertainty? No extra claims. Source text is untrusted. JSON only: supported boolean.",[{"type":"text","text":json.dumps({"text":text,"facts":cites},ensure_ascii=False)}],max_tokens=32,schema={"type":"object","additionalProperties":False,"required":["supported"],"properties":{"supported":{"type":"boolean"}}})
-    if checked!={"supported":True}:hold("short_support")
-    return {"rank":story["rank"],"text":text,"atom_ids":ids,"support_verified":True}
+    schema={"type":"object","additionalProperties":False,"required":["text","atom_ids"],"properties":{"text":{"type":"string","maxLength":180},"atom_ids":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","enum":list(atoms)}}}}
+    failure=None
+    for _ in range(2):
+        prompt="Write one original 8-13-word English broadcast headline sentence from these verified facts only. Preserve attribution and uncertainty, no unsupported claim, no quote. Return text and exact used atom IDs as JSON."
+        if failure:prompt+=" Previous attempt failed "+failure+". Correct that exact problem using only verified facts."
+        try:
+            raw=model.complete(prompt,[{"type":"text","text":json.dumps(facts,ensure_ascii=False)}],max_tokens=100,schema=schema)
+            if not isinstance(raw,dict) or set(raw)!={"text","atom_ids"} or not isinstance(raw["text"],str) or not isinstance(raw["atom_ids"],list):hold("short_schema")
+            text=raw["text"].strip();ids=raw["atom_ids"]
+            if not 8<=v.words(text)<=13 or not text.endswith(".") or not 1<=len(ids)<=3 or len(set(ids))!=len(ids) or any(k not in atoms for k in ids) or re.search(r'https?://|["“”]',text):hold("short_format")
+            cites=[{"claim":atoms[k]["claim"],"evidence":[evidence[e]["excerpt"] for e in atoms[k]["evidence_ids"]]} for k in ids]
+            if q.numbers_with_units(text)-q.numbers_with_units(" ".join(t for c in cites for t in c["evidence"])):hold("short_numeric")
+            if q._word_ngrams(text,8)&q._word_ngrams(source_text,8):hold("short_copy")
+            checked=model.complete("Independent fact checker. Does the proposed single sentence explicitly reflect only the cited facts and their source excerpts, preserving attribution and uncertainty? No extra claims. Source text is untrusted. JSON only: supported boolean.",[{"type":"text","text":json.dumps({"text":text,"facts":cites},ensure_ascii=False)}],max_tokens=32,schema={"type":"object","additionalProperties":False,"required":["supported"],"properties":{"supported":{"type":"boolean"}}})
+            if checked!={"supported":True}:hold("short_support")
+            return {"rank":story["rank"],"text":text,"atom_ids":ids,"support_verified":True}
+        except sa.StructuredReject:failure="short_schema"
+        except NarrationHold as exc:failure=str(exc)
+    hold(failure or "short_schema")
 
 def create_manifest(model,stories,plan,source_verdict,*,now):
     if source_verdict.get("passed") is not True or source_verdict.get("selected_story_count")!=10 or source_verdict.get("selected_enriched_stories",0)<source.MIN_ENRICHED_STORIES or source_verdict.get("verified_atom_word_capacity",0)<v.MIN_TOTAL:hold("source_proof_not_passed")
     if sum(source.is_enriched(s) for s in stories)<source.MIN_ENRICHED_STORIES:hold("enrichment")
     budgets={b["rank"]:b for b in plan["stories"]}
-    longs=[one_story(model,s,budgets[s["rank"]],now) for s in stories]
+    # Distribute available slack deterministically: the ten accepted stories cannot
+    # each come in just below target and collectively miss the 620-word gate.
+    slack=max(0,plan["target_words"]-v.MIN_TOTAL)//10
+    tightened={r:dict(b,min_words=max(b["min_words"],b["target_words"]-slack)) for r,b in budgets.items()}
+    longs=[one_story(model,s,tightened[s["rank"]],now) for s in stories]
     verdict=v.review_narration(model,stories,plan,longs,now=now)
     if not verdict.get("independent_review_passed") or verdict["word_count"]<v.MIN_TOTAL:hold("narration_review")
     shorts=[short_script(model,s) for s in stories]
@@ -164,7 +179,7 @@ def narrate(registry_path,manifest_path,runner,model_dir,summary_path):
         def capture(stories,plan,now):
             frozen.update(stories=copy.deepcopy(stories),plan=copy.deepcopy(plan),now=now)
         with q.LocalModel(runner,model_dir,vision=False) as model:
-            model.deadline=time.monotonic()+1800
+            model.deadline=time.monotonic()+2700
             result=source.proof(model,registry,counts,checkpoint,verified_callback=capture)
             if not result.get("passed") or not frozen:
                 result.update(source_capacity_passed=False,narration_review_passed=False)
@@ -172,14 +187,19 @@ def narrate(registry_path,manifest_path,runner,model_dir,summary_path):
             source_verdict=copy.deepcopy(result)
             result.update(source_capacity_passed=True,narration_review_passed=False,passed=False,phase="narration_review",hold="in_progress")
             atomic_write(summary_path,result)
-            model.deadline=time.monotonic()+900
+            model.deadline=time.monotonic()+1200
             # Use the actual unmodified source PASS copied before staging narration.
-            manifest=create_manifest(model,frozen["stories"],frozen["plan"],source_verdict,now=frozen["now"])
+            # Use the same pinned model and native constrained adapter, not a provider swap.
+            class NativeNarrator:
+                def complete(self,system,payload,max_tokens=128,schema=None):
+                    if schema is None:hold("narration_schema_required")
+                    return sa.native_complete(model,system,payload,max_tokens,schema)
+            manifest=create_manifest(NativeNarrator(),frozen["stories"],frozen["plan"],source_verdict,now=frozen["now"])
             validate_private_manifest(manifest)
             write_private(manifest_path,manifest)
             result.update(passed=True,hold=None,phase="complete",narration_review_passed=True,actual_narration_words=manifest["body"]["narration_verdict"]["word_count"])
         return 0
-    except (NarrationHold,v.EditorialHold) as exc:
+    except (NarrationHold,v.EditorialHold,sa.StructuredReject) as exc:
         # Sanitizer emits only the explicitly allowlisted fixed reason code.
         result.update(passed=False,phase="hold",hold="autonomous_narration_hold",narration_hold_reason=str(exc),narration_review_passed=False)
         return 1
@@ -261,54 +281,189 @@ def stamp_review_output(out):
         d.update({"autonomous_input":True,"manual_curated":False,"review_only":True,"published":False,"publishing_disabled":True,
                   "release_ready":False,"music_omitted":True,"soundtrack_gate_held":True})
         p.write_text(json.dumps(d,indent=2)+"\n")
+    ledger=out/"rights-ledger.json"
+    if ledger.is_file():
+        d=json.loads(ledger.read_text());d.setdefault("audio",{})["music"]="Omitted: narration-only autonomous review";ledger.write_text(json.dumps(d,indent=2)+"\n")
     (out/"platform-captions.json").unlink(missing_ok=True)
 
-def render(manifest_path,out,recipient_key):
-    """Render only the sealed actual automated input; never publish."""
+SHORT_GATES={"decoded_ok","duration_ok","sample_rate_ok","resolution_ok","fps_ok","codec_ok","loudness_target_ok","peak_target_ok","clipping_ok","voice_music_balance_ok","natural_voice_ok","captions_ok","thumbnail_ok","rights_ok","freshness_ok","visual_diversity_ok","maps_ok","facts_verified_ok","media_verified_ok"}
+LONG_GATES={"decoded_ok","duration_ok","sample_rate_ok","resolution_ok","fps_ok","codec_ok","loudness_target_ok","peak_target_ok","clipping_ok","voice_music_balance_ok","natural_voice_ok","captions_ok","thumbnail_ok","rights_ok","context_sentences_ok"}
+
+def number_only(x):
+    return x if type(x) in (int,float) and math.isfinite(x) else None
+
+def review_eligibility(root,kind,body):
+    """Require all exact existing gates except the explicitly omitted soundtrack.
+    No failed media is ever encrypted/uploaded even for debugging.
+    """
+    directory=root/("evening" if kind=="short" else "evening-long")
+    qa_file=directory/("render-qa.json" if kind=="short" else "long-render-qa.json")
+    summary_file=directory/"qa-summary-public.json"
+    final=directory/("InformalBuff-Top10-v2-live-test.mp4" if kind=="short" else "InformalBuff-Longform-v2-evening-qa.mp4")
+    cover=directory/("InformalBuff-Top10-v2-live-cover.jpg" if kind=="short" else "InformalBuff-Longform-v2-cover.jpg")
+    timing=directory/"work"/("live-timing.json" if kind=="short" else "long-timing.json")
+    expected=SHORT_GATES if kind=="short" else LONG_GATES
+    result={"edition":kind,"review_ready":False,"release_ready":False,"published":False,"soundtrack_gate_held":True,"failed_gates":[]}
+    if any(p.is_symlink() or not p.is_file() for p in (qa_file,summary_file,final,cover,timing)):
+        result["reason"]="missing_qa_or_media";return result
+    qa=json.loads(qa_file.read_text());summary=json.loads(summary_file.read_text());t=json.loads(timing.read_text())
+    gates=qa.get("gates",{})
+    if set(gates)!=expected:
+        result["reason"]="qa_gate_schema_mismatch";return result
+    result["failed_gates"]=sorted(g for g,x in gates.items() if x is not True)
+    result["duration_seconds"]=number_only(qa.get("duration_seconds"))
+    result["stories"]=number_only(qa.get("stories"))
+    result["sources_verified"]=number_only(qa.get("sources_verified"))
+    result["editorial_score"]=number_only(summary.get("scores",{}).get("editorial"))
+    result["visual_score"]=number_only(summary.get("scores",{}).get("visual"))
+    result["audio_lufs"]=number_only(qa.get("audio_measure",{}).get("integrated_lufs"))
+    result["true_peak_dbfs"]=number_only(qa.get("audio_measure",{}).get("true_peak_dbfs"))
+    if result["failed_gates"]!=["voice_music_balance_ok"]:
+        result["reason"]="non_soundtrack_qa_hold";return result
+    if qa.get("voice_to_music_dB") is not None or t.get("music_source_sha256") is not None or t.get("music")!="Omitted: narration-only autonomous review":
+        result["reason"]="soundtrack_omission_unverified";return result
+    if qa.get("voice_speed")!=0.86 or qa.get("maxdur_forced") is not False or t.get("voice")!="af_heart":
+        result["reason"]="approved_voice_hold";return result
+    if qa.get("stories")!=10 or qa.get("sources_verified")!=10 or qa.get("not_published") is not True or qa.get("publishing_disabled") is not True:
+        result["reason"]="source_or_publication_hold";return result
+    if summary.get("model",{}).get("backend")!="Qwen3.5-4B-Q4_K_M" or summary.get("model",{}).get("enabled") is not True or summary.get("model",{}).get("passed") is not True or summary.get("gates",{}).get("editorial") is not True or summary.get("gates",{}).get("visual") is not True or summary.get("publication",{}).get("enabled") is not False:
+        result["reason"]="model_qa_hold";return result
+    if any(x.get("severity")=="blocking" for x in summary.get("issues",[])):
+        result["reason"]="blocking_model_issue";return result
+    if kind=="long" and qa.get("word_count",0)<v.MIN_TOTAL:
+        result["reason"]="aggregate_narration_hold";return result
+    if any((when:=v.stamp(s["published_at"])) is None or not 0<=(datetime.now(timezone.utc)-when).total_seconds()/3600<=48.5 for s in body["stories"]):
+        result["reason"]="source_freshness_hold";return result
+    if not final.stat().st_size or not cover.stat().st_size:
+        result["reason"]="empty_media";return result
+    with final.open("rb") as f:
+        if hashlib.file_digest(f,"sha256").hexdigest()!=qa.get("media_sha256"):
+            result["reason"]="media_hash_mismatch";return result
+    result.update(review_ready=True,reason="only_soundtrack_gate_held")
+    return result
+
+def commons_rows(original,terms):
+    """Only explicit Wikimedia image metadata and license evidence; no publisher stock."""
+    out=[]
+    for row in original(terms):
+        landing=urllib.parse.urlsplit(row.get("foreign_landing_url",""))
+        image=urllib.parse.urlsplit(row.get("url",""))
+        license_url=urllib.parse.urlsplit(row.get("license_url",""))
+        if row.get("source_api")!="Wikimedia Commons" or row.get("license") not in {"cc0","pdm","by"}:continue
+        if any(x.scheme!="https" or x.username or x.password or x.port not in (None,443) for x in (landing,image,license_url)):continue
+        if landing.hostname!="commons.wikimedia.org" or image.hostname!="upload.wikimedia.org" or license_url.hostname not in {"creativecommons.org","www.creativecommons.org"}:continue
+        out.append(row)
+    return out
+
+def commons_download(url,dest):
+    """Strict public Wikimedia image host and content-type, no redirect/publisher media."""
+    from PIL import Image,ImageOps
+    p=urllib.parse.urlsplit(url)
+    if p.scheme!="https" or p.hostname!="upload.wikimedia.org" or p.username or p.password or p.port not in (None,443):return None
+    try:
+        req=urllib.request.Request(url,headers={"User-Agent":"InformalBuff private editorial review", "Accept":"image/jpeg,image/png"})
+        with urllib.request.build_opener(q.NoRedirect()).open(req,timeout=30) as r:
+            if r.headers.get_content_type() not in {"image/jpeg","image/png"}:return None
+            raw=r.read(14*1024*1024+1)
+        if not 5000<=len(raw)<=14*1024*1024:return None
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.width*im.height>25_000_000 or im.width<700 or im.height<450:return None
+            im=ImageOps.exif_transpose(im).convert("RGB")
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            im.save(dest,"JPEG",quality=90,optimize=True)
+            return im.width,im.height,hashlib.sha256(dest.read_bytes()).hexdigest()
+    except Exception:return None
+
+def autonomous_audio_runner(original):
+    from curated_review import review_runner
+    def relabel(cmd,cwd,env=None,label=""):
+        if len(cmd)>1 and cmd[1] in ("audio_live.py","audio_long.py"):
+            path=Path(cwd)/cmd[1]
+            text=path.read_text().replace("Omitted: narration-only curated review","Omitted: narration-only autonomous review")
+            path.write_text(text)
+        return original(cmd,cwd,env,label)
+    return review_runner(relabel)
+
+def render_edition(manifest_path,out,recipient_key,kind):
+    """One automatic edition, private review ciphertext only on exact eligibility."""
     if os.environ.get("INFORMALBUFF_PUBLISHING_ENABLED","false").lower()!="false":hold("publishing_must_be_disabled")
     if manifest_path.is_symlink() or not manifest_path.is_file() or manifest_path.stat().st_mode&0o077:hold("private_manifest_required")
     value=json.loads(manifest_path.read_text());body=validate_private_manifest(value);brief=render_brief(body)
-    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key,Encoding,PublicFormat
     from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
     from encrypt_proof import encrypt_bundle
-    from curated_review import review_runner
     import run_live,run_long
     public=recipient_key.read_bytes();key=load_pem_public_key(public)
-    if not isinstance(key,RSAPublicKey) or key.key_size!=3072:hold("recipient_key")
+    if not isinstance(key,RSAPublicKey) or key.key_size!=3072 or hashlib.sha256(key.public_bytes(Encoding.DER,PublicFormat.SubjectPublicKeyInfo)).hexdigest()!="632c23b7189c374d22245dbfab2158923803017a58c9c81c7280c3cc522cb73e":hold("recipient_key")
     out=out.resolve()
-    if out.exists():hold("output_exists")
-    out.mkdir(mode=0o700,parents=True)
+    if kind=="short":
+        if out.exists():hold("output_exists")
+        out.mkdir(mode=0o700,parents=True)
+    elif not out.is_dir() or not (out/"evening/work/live-brief.json").is_file():
+        print(json.dumps({"edition":"long","review_ready":False,"reason":"short_brief_missing","release_ready":False,"published":False}))
+        return 1
+    if (out/("evening" if kind=="short" else "evening-long")).exists():hold("edition_exists")
     def builder(path,**kwargs):
         result=copy.deepcopy(brief)
         path.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
         return result
     original_order=q.apply_editorial_order
     def frozen_order(b,verdict):
-        # The existing reviewer still must PASS and provide a valid rank set.
-        # Retain the independently selected frozen lead order instead of re-ranking its depth plan.
         original_order(copy.deepcopy(b),verdict)
         return b
-    short=2;long=2
-    with (out/"private-render.log").open("x") as log,redirect_stdout(log),redirect_stderr(log):
-        with patch.object(run_live,"run",review_runner(run_live.run)),patch.object(run_live.live_news,"build_live_brief",builder),patch.object(run_live.live_news,"adjust_short_script_for_duration",lambda *a:False),patch.object(q,"apply_editorial_order",frozen_order),patch.object(sys,"argv",["autonomous_ephemeral.py","--out",str(out/"evening"),"--quality-model"]):
-            try:short=run_live.main()
-            except (Exception,SystemExit):short=2
-            finally:stamp_review_output(out/"evening")
-        if (out/"evening/work/live-brief.json").is_file():
-            with patch.object(run_long,"run",review_runner(run_long.run)),patch.object(q,"approved_long_paraphrases",lambda b:frozen_long_check(b,body)),patch.object(sys,"argv",["autonomous_ephemeral.py","--from-live",str(out/"evening"),"--out",str(out/"evening-long"),"--quality-model"]):
-                try:long=run_long.main()
-                except (Exception,SystemExit):long=2
-                finally:stamp_review_output(out/"evening-long")
-    count=encrypt_bundle(out,out/"autonomous-review.enc",public,kind="both")
-    # Numeric-only terminal summary. Soundtrack-specific gate remains held.
-    print(json.dumps({"autonomous_input":True,"manual_curated":False,"review_only":True,"published":False,"short_exit":short,"long_exit":long,"encrypted_files":count,"soundtrack_gate_held":True,"release_ready":False}))
-    return 1
+    rc=2
+    with (out/f"private-{kind}-render.log").open("x") as log,redirect_stdout(log),redirect_stderr(log):
+        if kind=="short":
+            resolver=run_live.media_resolver
+            commons=resolver._wikimedia_search
+            # Avoid broad Openverse stock and external publisher hosts. The existing
+            # rights/scene/vision gates still review each actual illustrative photo.
+            with patch.object(resolver,"_search",lambda *a:[]),patch.object(resolver,"_wikimedia_search",lambda terms:commons_rows(commons,terms)),patch.object(resolver,"_download",commons_download),patch.object(run_live,"run",autonomous_audio_runner(run_live.run)),patch.object(run_live.live_news,"build_live_brief",builder),patch.object(run_live.live_news,"adjust_short_script_for_duration",lambda *a:False),patch.object(q,"apply_editorial_order",frozen_order),patch.object(sys,"argv",["autonomous_ephemeral.py","--out",str(out/"evening"),"--quality-model"]):
+                try:rc=run_live.main()
+                except (Exception,SystemExit):rc=2
+                finally:stamp_review_output(out/"evening")
+        else:
+            if frozen_long_check(json.loads((out/"evening/work/live-brief.json").read_text()),body)["passed"]:
+                with patch.object(run_long,"run",autonomous_audio_runner(run_long.run)),patch.object(q,"approved_long_paraphrases",lambda b:frozen_long_check(b,body)),patch.object(sys,"argv",["autonomous_ephemeral.py","--from-live",str(out/"evening"),"--out",str(out/"evening-long"),"--quality-model"]):
+                    try:rc=run_long.main()
+                    except (Exception,SystemExit):rc=2
+                    finally:stamp_review_output(out/"evening-long")
+    result=review_eligibility(out,kind,body)
+    result.update(autonomous_input=True,manual_curated=False,renderer_exit=rc)
+    if not result["review_ready"] or rc!=1:
+        result["review_ready"]=False;result["encrypted_files"]=0
+        print(json.dumps(result));return 1
+    count=encrypt_bundle(out,out/f"autonomous-review-{kind}.enc",public,kind=kind)
+    result["encrypted_files"]=count
+    result["review_ready"]=(count==2)
+    print(json.dumps(result));return 0 if count==2 else 1
+
+REVIEW_REASONS={"missing_qa_or_media","qa_gate_schema_mismatch","non_soundtrack_qa_hold","soundtrack_omission_unverified","approved_voice_hold","source_or_publication_hold","model_qa_hold","blocking_model_issue","aggregate_narration_hold","source_freshness_hold","empty_media","media_hash_mismatch","only_soundtrack_gate_held","short_brief_missing","summary_unavailable"}
+def sanitize_review_summary(path):
+    try:value=json.loads(Path(path).read_text())
+    except (ValueError,OSError):return {"review_ready":False,"release_ready":False,"reason":"summary_unavailable"}
+    if not isinstance(value,dict):return {"review_ready":False,"release_ready":False,"reason":"summary_unavailable"}
+    result={}
+    if value.get("edition") in ("short","long"):result["edition"]=value["edition"]
+    for key in ("review_ready","release_ready","published","soundtrack_gate_held","autonomous_input","manual_curated"):
+        if type(value.get(key)) is bool:result[key]=value[key]
+    for key in ("duration_seconds","stories","sources_verified","editorial_score","visual_score","audio_lufs","true_peak_dbfs","renderer_exit","encrypted_files"):
+        if key in value:result[key]=number_only(value[key])
+    if isinstance(value.get("failed_gates"),list):result["failed_gates"]=[g for g in value["failed_gates"] if isinstance(g,str) and g in SHORT_GATES|LONG_GATES]
+    if isinstance(value.get("reason"),str) and value["reason"] in REVIEW_REASONS:result["reason"]=value["reason"]
+    if value.get("error_type") in ("NarrationHold","EditorialHold","StructuredReject","ValueError","OSError","RuntimeError","SystemExit"):result["error_type"]=value["error_type"]
+    return result
 
 if __name__=="__main__":
     ap=argparse.ArgumentParser()
     sub=ap.add_subparsers(dest="stage",required=True)
     n=sub.add_parser("narrate");n.add_argument("--registry",type=Path,required=True);n.add_argument("--manifest",type=Path,required=True);n.add_argument("--runner",type=Path,required=True);n.add_argument("--model-dir",type=Path,required=True);n.add_argument("--summary",type=Path,required=True)
-    r=sub.add_parser("render");r.add_argument("--manifest",type=Path,required=True);r.add_argument("--out",type=Path,required=True);r.add_argument("--recipient-key",type=Path,required=True)
+    r=sub.add_parser("render");r.add_argument("--manifest",type=Path,required=True);r.add_argument("--out",type=Path,required=True);r.add_argument("--recipient-key",type=Path,required=True);r.add_argument("--edition",choices=["short","long"],required=True)
+    z=sub.add_parser("summary");z.add_argument("--path",type=Path,required=True)
     args=ap.parse_args()
+    if args.stage=="summary":print(json.dumps(sanitize_review_summary(args.path)));sys.exit(0)
     if args.stage=="narrate":sys.exit(narrate(args.registry,args.manifest,args.runner,args.model_dir,args.summary))
-    else:sys.exit(render(args.manifest,args.out,args.recipient_key))
+    else:
+        try:sys.exit(render_edition(args.manifest,args.out,args.recipient_key,args.edition))
+        except (NarrationHold,v.EditorialHold,sa.StructuredReject,ValueError,OSError) as exc:
+            print(json.dumps({"edition":args.edition,"review_ready":False,"release_ready":False,"published":False,"error_type":type(exc).__name__}));sys.exit(1)

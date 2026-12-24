@@ -1,0 +1,154 @@
+name: v2-autonomous-integrated-review
+on:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths: [cloud/v2/qa_requests/autonomous-integrated-review-once.json]
+permissions:
+  contents: read
+concurrency:
+  group: v2-autonomous-integrated-review
+  cancel-in-progress: false
+jobs:
+  private-review-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      INFORMALBUFF_PUBLISHING_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Private working directories and pinned dependencies
+        run: |
+          umask 077
+          mkdir -m 700 "$RUNNER_TEMP/informalbuff-integrated-proof"
+          mkdir -m 700 "$RUNNER_TEMP/informalbuff-encrypted-export"
+          free -m
+          df -h "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | tail -1 | awk '{print $4}')" -ge 7000000
+          test "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" -ge 8000000
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python -m pip install -q -r cloud/v2/requirements.txt
+      - name: Collect one fresh source registry with confirmed free adaptive quota
+        id: collect
+        env:
+          FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
+        run: |
+          ROOT="$RUNNER_TEMP/informalbuff-integrated-proof"
+          umask 077
+          set +e
+          timeout --kill-after=30s 12m python cloud/v2/source_enrichment_proof.py collect "$ROOT/registry.json" --summary "$ROOT/collect-summary.json" > "$ROOT/collect-private.log" 2>&1
+          RESULT=$?
+          if [ -f "$ROOT/collect-summary.json" ]; then python cloud/v2/source_enrichment_summary.py print "$ROOT/collect-summary.json"; else echo '{"hold":"collection_summary_unavailable"}'; fi
+          rm -f "$ROOT/collect-private.log"
+          exit "$RESULT"
+      - name: Exact already-tested local text model and runner
+        run: |
+          ROOT="$RUNNER_TEMP/informalbuff-integrated-proof"
+          mkdir -p "$ROOT/runner" "$ROOT/text-model"
+          curl --fail --location --retry 1 --connect-timeout 20 --max-time 180 https://github.com/ggml-org/llama.cpp/releases/download/b11146/llama-b11146-bin-ubuntu-x64.tar.gz -o "$ROOT/runner.tar.gz"
+          echo "c150306eb16b5ab696f76a8bdf810c35fd98a24e82158742e6fa28f420ff8410  $ROOT/runner.tar.gz" | sha256sum -c -
+          tar -xzf "$ROOT/runner.tar.gz" -C "$ROOT/runner"
+          curl --fail --location --retry 1 --connect-timeout 20 --max-time 420 https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/6a569868d07d3bd59e8b97fb001bf8c0b254bb20/Qwen3-8B-Q4_K_M.gguf -o "$ROOT/text-model/Qwen3-8B-Q4_K_M.gguf"
+          echo "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785  $ROOT/text-model/Qwen3-8B-Q4_K_M.gguf" | sha256sum -c -
+      - name: Offline exact source atom and same-manifest narration gates
+        id: narration
+        run: |
+          ROOT="$RUNNER_TEMP/informalbuff-integrated-proof"
+          SERVER="$(find "$ROOT/runner" -type f -name llama-server | head -1)"
+          test -n "$SERVER"
+          PYTHON="$(command -v python)"
+          umask 077
+          set +e
+          sudo timeout --kill-after=30s 67m unshare --net -- bash -c 'ip link set lo up; exec "$@"' _ "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/autonomous_ephemeral.py" narrate --registry "$ROOT/registry.json" --manifest "$ROOT/frozen-manifest.json" --runner "$SERVER" --model-dir "$ROOT/text-model" --summary "$ROOT/narration-summary.json" > "$ROOT/narration-private.log" 2>&1
+          RESULT=$?
+          if sudo test -f "$ROOT/narration-summary.json"; then sudo "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/source_enrichment_summary.py" print "$ROOT/narration-summary.json"; else echo '{"hold":"proof_summary_unavailable"}'; fi
+          rm -f "$ROOT/narration-private.log"
+          if [ "$RESULT" -eq 0 ]; then sudo test -s "$ROOT/frozen-manifest.json" || exit 1; fi
+          sudo rm -rf "$ROOT/text-model" "$ROOT/registry.json"
+          exit "$RESULT"
+      - name: Exact approved English voice and pinned existing visual model
+        id: models
+        run: |
+          ROOT="$RUNNER_TEMP/informalbuff-integrated-proof"
+          mkdir -p "$ROOT/kokoro" "$ROOT/visual-model"
+          curl --fail --location --connect-timeout 20 --max-time 180 https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx -o "$ROOT/kokoro/kokoro-v1.0.int8.onnx"
+          curl --fail --location --connect-timeout 20 --max-time 180 https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin -o "$ROOT/kokoro/voices-v1.0.bin"
+          echo "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c  $ROOT/kokoro/kokoro-v1.0.int8.onnx" | sha256sum -c -
+          echo "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  $ROOT/kokoro/voices-v1.0.bin" | sha256sum -c -
+          curl --fail --location --connect-timeout 20 --max-time 420 https://huggingface.co/twoody/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf -o "$ROOT/visual-model/Qwen3.5-4B-Q4_K_M.gguf"
+          curl --fail --location --connect-timeout 20 --max-time 420 https://huggingface.co/twoody/Qwen3.5-4B-GGUF/resolve/main/mmproj-F16.gguf -o "$ROOT/visual-model/mmproj-F16.gguf"
+          echo "b7508d8b4a652bc020a439aafdd4ce1527d49774865ce3334a43b16dbeaa90ca  $ROOT/visual-model/Qwen3.5-4B-Q4_K_M.gguf" | sha256sum -c -
+          echo "d293cd66fd524937c9bd5f37e802d5cdab553eae3d53979a1c02eb6d9e81b6ea  $ROOT/visual-model/mmproj-F16.gguf" | sha256sum -c -
+      - name: Automatic short render and strict narration-only review QA
+        id: short
+        continue-on-error: true
+        run: |
+          ROOT="$RUNNER_TEMP/informalbuff-integrated-proof"
+          EXPORT="$RUNNER_TEMP/informalbuff-encrypted-export"
+          SERVER="$(find "$ROOT/runner" -type f -name llama-server | head -1)"
+          test -n "$SERVER"
+          PYTHON="$(command -v python)"
+          umask 077
+          set +e
+          sudo timeout --kill-after=30s 20m env INFORMALBUFF_PUBLISHING_ENABLED=false INFORMALBUFF_QWEN_VARIANT=4b INFORMALBUFF_LLAMA_SERVER="$SERVER" INFORMALBUFF_QWEN_DIR="$ROOT/visual-model" LD_LIBRARY_PATH="$(dirname "$SERVER")" KOKORO_MODEL_DIR="$ROOT/kokoro" "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/autonomous_ephemeral.py" render --manifest "$ROOT/frozen-manifest.json" --out "$ROOT/out" --recipient-key "$GITHUB_WORKSPACE/cloud/v2/qa_requests/autonomous-review-recipient.pem" --edition short > "$ROOT/short-result.json" 2> "$ROOT/short-exception.log"
+          RESULT=$?
+          python cloud/v2/autonomous_ephemeral.py summary --path "$ROOT/short-result.json"
+          if [ "$RESULT" -eq 0 ]; then
+            sudo test -s "$ROOT/out/autonomous-review-short.enc" || exit 1
+            sudo install -m 0600 -o "$(id -u)" -g "$(id -g)" "$ROOT/out/autonomous-review-short.enc" "$EXPORT/autonomous-review-short.enc" || exit 1
+          fi
+          exit "$RESULT"
+      - name: Upload eligible short review ciphertext only
+        id: upload_short
+        if: steps.short.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: informalbuff-autonomous-narration-only-review-short-${{ github.run_id }}
+          retention-days: 1
+          if-no-files-found: error
+          path: ${{ runner.temp }}/informalbuff-encrypted-export/autonomous-review-short.enc
+      - name: Automatic long render from the exact same frozen source manifest
+        id: long
+        if: ${{ !cancelled() && steps.narration.outcome == 'success' && steps.models.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          ROOT="$RUNNER_TEMP/informalbuff-integrated-proof"
+          EXPORT="$RUNNER_TEMP/informalbuff-encrypted-export"
+          SERVER="$(find "$ROOT/runner" -type f -name llama-server | head -1)"
+          test -n "$SERVER"
+          PYTHON="$(command -v python)"
+          umask 077
+          set +e
+          sudo timeout --kill-after=30s 25m env INFORMALBUFF_PUBLISHING_ENABLED=false INFORMALBUFF_QWEN_VARIANT=4b INFORMALBUFF_LLAMA_SERVER="$SERVER" INFORMALBUFF_QWEN_DIR="$ROOT/visual-model" LD_LIBRARY_PATH="$(dirname "$SERVER")" KOKORO_MODEL_DIR="$ROOT/kokoro" "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/autonomous_ephemeral.py" render --manifest "$ROOT/frozen-manifest.json" --out "$ROOT/out" --recipient-key "$GITHUB_WORKSPACE/cloud/v2/qa_requests/autonomous-review-recipient.pem" --edition long > "$ROOT/long-result.json" 2> "$ROOT/long-exception.log"
+          RESULT=$?
+          python cloud/v2/autonomous_ephemeral.py summary --path "$ROOT/long-result.json"
+          if [ "$RESULT" -eq 0 ]; then
+            sudo test -s "$ROOT/out/autonomous-review-long.enc" || exit 1
+            sudo install -m 0600 -o "$(id -u)" -g "$(id -g)" "$ROOT/out/autonomous-review-long.enc" "$EXPORT/autonomous-review-long.enc" || exit 1
+          fi
+          exit "$RESULT"
+      - name: Upload eligible long review ciphertext only
+        id: upload_long
+        if: steps.long.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: informalbuff-autonomous-narration-only-review-long-${{ github.run_id }}
+          retention-days: 1
+          if-no-files-found: error
+          path: ${{ runner.temp }}/informalbuff-encrypted-export/autonomous-review-long.enc
+      - name: Review-only verdict (not release approval)
+        if: always()
+        run: |
+          test "${{ steps.short.outcome }}" = success
+          test "${{ steps.long.outcome }}" = success
+          test "${{ steps.upload_short.outcome }}" = success
+          test "${{ steps.upload_long.outcome }}" = success
+          echo '{"review_ready":true,"autonomous_input":true,"release_ready":false,"soundtrack_gate_held":true,"published":false}'
+      - name: Always remove all raw source, model, text, media and scratch files
+        if: always()
+        run: sudo rm -rf "$RUNNER_TEMP/informalbuff-integrated-proof" "$RUNNER_TEMP/informalbuff-encrypted-export"
