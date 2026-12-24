@@ -196,19 +196,17 @@ def test_secondary_picker_prioritizes_missing_domain_when_all_have_real_opportun
     ]
     assert e.choose_secondary_group(selected[1:],groups,selected)["group_id"]==2
 
-def test_phase_budget_reserves_twelve_queries_and_fourteen_secondary_details():
+def test_corroboration_first_phase_budget_reserves_discovery_pair_and_singleton():
     budget=e.quota_stage_budget()
-    assert budget=={"initial_listing":14,"primary_details":25,"targeted_discovery":12,"reserved_secondary_details":14,"total":65}
+    assert budget=={"initial_listing":21,"targeted_discovery":12,"paired_event_details":22,"reserved_singleton_details":10,"total":65}
     assert sum(v for k,v in budget.items() if k!="total")==65
-    counts={"api_requests":39,"secondary_detail_attempts":0}
+    counts={"api_requests":21,"secondary_detail_attempts":0}
     for _ in range(12):
         assert e.can_target_discovery(counts);counts["api_requests"]+=1
-    assert counts["api_requests"]==51 and not e.can_target_discovery(counts)
-    assert e.secondary_api_allowance(counts)==14
+    assert counts["api_requests"]==33 and not e.can_target_discovery(counts)
+    assert e.secondary_api_allowance(counts)==32
     counts["api_requests"]=65
     assert e.secondary_api_allowance(counts)==0
-    # Unused primary quota transfers only within the same global 65 cap and bounded19 detail ceiling.
-    assert e.secondary_api_allowance({"api_requests":46,"secondary_detail_attempts":0})==19
 
 def test_discovery_phase_covers_twelve_distinct_diverse_titles_before_details():
     groups=[]
@@ -275,3 +273,72 @@ def test_independent_identity_rejection_never_creates_enriched_atom():
     assert len(result["evidence"])==1 and counts["secondary_identity_rejected"]==1
     result["fact_atoms"]=[]
     assert not e.is_enriched(result)
+
+def test_corroboration_group_filters_conflicting_country_and_date(monkeypatch):
+    monkeypatch.setattr(e.news,"_score",lambda x:x.get("score",10))
+    a={"uuid":"a","title":"Australia flood warning city river rainfall 2026","publisher":"Outlet A","published_at":"2026-12-24T08:00:00Z","topic":"environment"}
+    b=dict(a,uuid="b",title="Australia river flood warning after rainfall 2026",publisher="Outlet B")
+    c=dict(b,uuid="c",title="Canada river flood warning after rainfall 2026",publisher="Outlet C")
+    d=dict(b,uuid="d",published_at="2026-12-20T09:00:00Z",publisher="Outlet D")
+    groups=e.corroboration_groups([a,b,c,d])
+    paired=[pair for g in groups for pair in e.metadata_pairs(g)]
+    assert len(paired)==1 and {x["uuid"] for x in paired[0]}=={"a","b"}
+
+def test_official_reverse_anchor_reserve(monkeypatch):
+    monkeypatch.setattr(e.news,"_score",lambda x:x.get("score",10))
+    groups=[]
+    for i in range(15):
+        x={"uuid":str(i),"title":f"Hospital vaccine guidance candidate {i}","publisher":f"Publisher {i}","topic":"health","published_at":"2026-12-24T08:00:00Z"}
+        if i>=11:x.update(source_kind="official_text_rss",url=f"https://agency{i}.gov/news")
+        groups.append([x])
+    ordered=e.choose_anchor_groups(groups)
+    assert len(ordered)==12
+    assert set(ordered[:4])=={11,12,13,14}
+
+def test_preselect_pairs_before_any_detail_and_fill_distinct_groups(monkeypatch,tmp_path):
+    titles=[
+        ("Australia flood warning river rainfall","environment"),("Parliament approves election legislation budget","politics"),
+        ("NASA spacecraft satellite research launches","science"),("Hospital vaccine medical guidance announced","health"),
+        ("Power grid electricity outage reported","business"),("Airport flight transport disruption reported","world"),
+        ("iPhone security update fixes vulnerability","technology"),("Film festival announces cultural programme","culture"),
+        ("Central bank interest rate decision","business"),("Parliament court referendum decision announced","politics"),
+        ("Scientists study optical tweezer molecules","science"),("Railway train transit extension announced","world"),
+        ("Smart TV webOS redesigned interface","technology"),("Weather cyclone rainfall forecast warning","environment"),
+        ("Hospital patient medical policy announced","health"),("Wind energy renewable power supply","business"),
+        ("Public protest demonstration reported downtown","world"),("Gaming console video game release","technology"),
+        ("Oil tanker port shipping service","world"),("Rare earth semiconductor export ban","technology")]
+    pool=[]
+    for i,(title,topic) in enumerate(titles):
+        for j in range(2 if i<8 else 1):
+            pool.append({"uuid":f"{i}-{j}","title":title+(" update" if j else ""),"publisher":f"Outlet {i}-{j}","published_at":"2026-12-24T08:00:00Z","topic":topic,"score":100-i})
+    events=[]
+    class FakeAPI:
+        def __init__(self,counts):self.counts=counts
+        def get(self,path,params):
+            assert path=="news" and "in_title" in params
+            e.bump(self.counts,"api_requests");events.append("query");return []
+    def fake_pool(api):
+        api.counts.update(api_requests=21,initial_listing_requests=21,daily_quota_confirmed=1)
+        return pool
+    def fake_detail(candidate,counts,api,phase):
+        events.append(phase)
+        e.bump(counts,"api_requests");e.bump(counts,"detail_attempts");e.bump(counts,"primary_detail_attempts" if phase=="primary" else "secondary_detail_attempts")
+        e.bump(counts,"verified_source_pages")
+        url="https://publisher-"+candidate["uuid"]+".example/article"
+        context=[{"text":f"Confirmed factual context {candidate['uuid']} statement {k} about the relevant topic.","verified":True,"source_field":"publisher_page"} for k in range(4)]
+        return dict(candidate,incipit="",body="",url=url,verification={"verified":True,"verified_context":context,"verified_at":"2026-12-24T10:00:00Z","final_url":url,"title_match":1})
+    monkeypatch.setattr(e,"QuotaSafeFeed",FakeAPI)
+    monkeypatch.setattr(e,"fetch_pool",fake_pool)
+    monkeypatch.setattr(e,"fetch_official_metadata",lambda counts:[])
+    monkeypatch.setattr(e,"_fetch_record",fake_detail)
+    monkeypatch.setattr(e.news,"_score",lambda x:x.get("score",0))
+    counts=e.collect_registry(tmp_path/"registry.json")
+    assert counts["detail_attempts_before_discovery"]==0
+    assert counts["targeted_title_queries"]==12
+    assert events[:12]==["query"]*12
+    assert counts["verified_paired_groups_before_singletons"]>=6
+    assert counts["secondary_candidate_groups"]>=6
+    assert counts["pair_api_detail_attempts"]<=22
+    assert counts["detail_attempts"]<=32 and counts["api_requests"]<=65
+    assert counts["primary_source_groups"]>=10
+    assert counts["primary_category_slots"]>=10 and counts["primary_scene_slots"]>=10

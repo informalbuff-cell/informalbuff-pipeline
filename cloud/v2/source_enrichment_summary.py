@@ -36,7 +36,9 @@ COUNT_KEYS.update({
     "secondary_discovery_candidate_groups","secondary_discovery_candidate_sources","secondary_candidate_groups",
     "secondary_groups_with_multiple_candidates","secondary_not_independent_or_anchor_mismatch",
     "official_feed_requests","official_feed_unavailable","official_feed_entries","official_article_attempts",
-    "official_verified_source_pages","official_secondary_candidates"
+    "official_verified_source_pages","official_secondary_candidates",
+    "metadata_paired_groups_before_discovery","metadata_paired_groups_after_discovery","detail_attempts_before_discovery",
+    "official_reverse_queries","pair_api_detail_attempts","singleton_api_detail_attempts","verified_paired_groups_before_singletons"
 })
 STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","scene_balance","lead_quality",
     "unverified_article","missing_rights_metadata","invalid_evidence","unverified_enrichment",
