@@ -5,12 +5,12 @@ converted to a GBNF grammar in the server. The grammar restricts shapes only;
 independent evidence/semantic verification remains mandatory.
 """
 from __future__ import annotations
-import json,time,urllib.request,urllib.error
+import json,re,time,urllib.request,urllib.error
 
 class StructuredReject(ValueError):pass
 def reject(code):raise StructuredReject(code)
 
-REASONS={"response_length","response_json","response_duplicate_key","response_shape","response_request","schema_type","schema_enum","schema_keys","schema_bounds","schema_count","schema_identity"}
+REASONS={"response_length","response_json","response_duplicate_key","response_shape","response_request","schema_type","schema_enum","schema_keys","schema_bounds","schema_count","schema_identity","schema_pattern"}
 def bump(counts,key,n=1):counts[key]=counts.get(key,0)+n
 def record(counts,reason):bump(counts,"structured_"+(reason if reason in REASONS else "response_shape"))
 
@@ -55,6 +55,7 @@ def validate(value,schema):
     elif kind=="string":
         if type(value) is not str:reject("schema_type")
         if not schema.get("minLength",0)<=len(value)<=schema.get("maxLength",1000000):reject("schema_bounds")
+        if "pattern" in schema and re.fullmatch(schema["pattern"],value) is None:reject("schema_pattern")
     elif kind=="integer":
         if type(value) is not int:reject("schema_type")
         if not schema.get("minimum",-10**12)<=value<=schema.get("maximum",10**12):reject("schema_bounds")

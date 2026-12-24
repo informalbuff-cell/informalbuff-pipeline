@@ -30,10 +30,11 @@ def test_targeted_copy_repair_preserves_already_passing_group():
                     return {"sentences":[{"group":1,"sentence":fresh(1,data[0]["target_words"])},{"group":2,"sentence":copied}]}
                 assert ids==[2]
                 assert data[0]["previous_failed_sentence"]==copied and data[0]["avoid_sequences"]
-                assert all("fragments" in x for x in data[0]["facts"])
+                assert all("roles" in x for x in data[0]["facts"])
                 return {"sentences":[{"group":2,"sentence":fresh(2,data[0]["target_words"])}]}
-            if "slots" in schema["required"]:
-                return {"slots":[{"atom_id":x["atom_id"],"fragments":["Distinct semantic actor "+x["atom_id"],"Separate verified action"]} for x in data]}
+            if "roles" in schema["required"]:
+                roles={k:[] for k in a.SLOT_ROLES};roles["actor"]=["Distinct","actor",data["atom_id"]];roles["action"]=["Separate","verified","action"]
+                return {"atom_id":data["atom_id"],"roles":roles}
             if "results" in schema["required"]:
                 return {"results":[{"atom_id":x["atom_id"],"equivalent":True,"source_supported":True,"attribution_preserved":True} for x in data]}
             return {"supported":True,"all_atoms_used":True,"attribution_preserved":True,"no_filler":True}
@@ -57,10 +58,12 @@ def test_slot_semantic_equivalence_is_not_inferred_from_shape():
     class Model:
         def complete(self,system,payload,max_tokens,schema):
             calls.append(schema["required"])
-            if "slots" in schema["required"]:return {"slots":[{"atom_id":"atom0","fragments":["Original compact subject","Different unsupported action"]}]}
+            if "roles" in schema["required"]:
+                roles={k:[] for k in a.SLOT_ROLES};roles["actor"]=["Original","compact","subject"];roles["action"]=["Different","unsupported","action"]
+                return {"atom_id":"atom0","roles":roles}
             return {"results":[{"atom_id":"atom0","equivalent":False,"source_supported":False,"attribution_preserved":True}]}
     with pytest.raises(a.NarrationHold,match="slot_equivalence"):a.source_safe_slots(Model(),["atom0"],atoms,evidence,"",stats={})
-    assert calls==[["slots"],["results"],["slots"],["results"]]
+    assert calls==[["atom_id","roles"],["results"],["atom_id","roles"],["results"]]
 
 def test_exact_numeric_omission_rejected_not_only_hallucination():
     story=test_story();atoms={x["id"]:x for x in story["fact_atoms"]};evidence={x["id"]:x for x in story["evidence"]}
@@ -81,3 +84,14 @@ def test_per_group_bounds_preserve_whole_depth_budget():
     assert sum(x["min_words"] for x in bounds)==45
     assert sum(x["max_words"] for x in bounds)==52
     assert all(x["min_words"]<=x["target_words"]<=x["max_words"]<=16*len(x["atom_ids"]) for x in bounds)
+
+def test_native_role_arrays_reject_packed_words_overflow_and_empty_roles():
+    roles={k:[] for k in a.SLOT_ROLES};roles["actor"]=["The","council"];roles["action"]=["approved"]
+    raw={"atom_id":"atom0","roles":roles}
+    assert a.validated_roles(raw,"atom0")=={"actor":"The council","action":"approved"}
+    roles["actor"]=["two words in one token"]
+    with pytest.raises(a.NarrationHold,match="slot_token_format"):a.validated_roles(raw,"atom0")
+    roles["actor"]=["word"]*8
+    with pytest.raises(a.NarrationHold,match="slot_schema"):a.validated_roles(raw,"atom0")
+    roles["actor"]=[]
+    with pytest.raises(a.NarrationHold,match="slot_role_coverage"):a.validated_roles(raw,"atom0")
