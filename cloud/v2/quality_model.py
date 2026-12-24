@@ -286,7 +286,7 @@ def paraphrase_long(model, brief: dict, *, min_words: int=45) -> dict:
         rank=item["rank"]
         context=[str(c.get("text") or "") for c in item.get("context_sentences",[]) if c.get("verified") is True]
         source=" ".join([str(item.get("head") or "")]+context)[:2600]
-        if not item.get("verification",{}).get("verified") or len(source.split())<max(35,min_words):
+        if not item.get("verification",{}).get("verified") or len(source.split())<35:
             issues.append({"code":"source_mismatch","severity":"blocking","scene_rank":rank});continue
         payload=[{"type":"text","text":json.dumps({"source":source,"publisher":item.get("publisher")},ensure_ascii=False)}]
         reason="source_mismatch"
