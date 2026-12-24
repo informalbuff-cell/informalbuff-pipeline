@@ -97,3 +97,14 @@ def test_vision_schema_binds_rank_and_one_repair(tmp_path):
     class Invalid:
         def complete(self,*args,**kwargs): return {"score":90,"issue":"unknown","blocking":False}
     with pytest.raises(ValueError):q.vision_review(Invalid(),[(1,p)],brief())
+
+def test_source_dossier_modality_is_explicit_not_fake_photo(tmp_path):
+    from PIL import Image
+    p=tmp_path/"frame.jpg";Image.new("RGB",(100,100),"white").save(p)
+    doc=brief();doc["items"][0]["visual_scene"]="generic"
+    class Capture:
+        def complete(self,system,payload,**kwargs):
+            data=json.loads(payload[0]["text"])
+            assert data["expected_modality"]=="documentary source dossier using verified story text; no map or photo expected"
+            return {"score":85,"issue":"none","blocking":False}
+    assert q.vision_review(Capture(),[(1,p)],doc)["passed"]

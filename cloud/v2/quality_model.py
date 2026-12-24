@@ -242,13 +242,18 @@ def vision_review(model, frames: list[tuple[int,Path]], brief: dict, reference: 
     schema=vision_schema(allowed)
     by_rank = {i["rank"]:i for i in brief["items"]}
     system = ("Visual news QA. Check visible text clipping/overlap, readable hierarchy, source/scene relevance, "
-              "misleading imagery, and factual mismatch. Return only the worst visible issue, if any. "
+              "misleading imagery, and factual mismatch. A labeled source dossier is valid when documentary evidence—not event footage—is intended. Do not require a photo or map unless the expected visual modality calls for it. Return only the worst visible issue, if any. "
               'JSON only: {"score":0..100,"issue":"none" or enum,"blocking":true or false}. '
               "Issue enum: "+", ".join(sorted(allowed))+". Blocking if any serious flaw; none only if no problem.")
     repairs=0
     for rank,frame in frames:
         info = by_rank.get(rank,{})
-        payload = [{"type":"text","text":json.dumps({"scene_rank":rank,"title":info.get("head",brief.get("hook","")),"expected_scene":info.get("visual_scene"),"reference_note":"If present, first image is approved cover; second is candidate."})}]
+        scene=info.get("visual_scene")
+        if rank==0: modality="cover composition; not event imagery"
+        elif info.get("media"): modality="rights-cleared illustrative photo; not event footage"
+        elif scene=="generic": modality="documentary source dossier using verified story text; no map or photo expected"
+        else: modality="original scene illustration or map where relevant"
+        payload = [{"type":"text","text":json.dumps({"scene_rank":rank,"title":info.get("head",brief.get("hook","")),"expected_scene":scene,"expected_modality":modality,"reference_note":"If present, first image is approved cover; second is candidate."})}]
         if rank==0 and reference and reference.is_file():
             payload.append(image_payload(reference))
         payload.append(image_payload(frame))

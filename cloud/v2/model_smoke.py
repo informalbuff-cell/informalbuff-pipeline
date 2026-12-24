@@ -7,7 +7,7 @@ import quality_model as q
 
 def main():
     start=time.monotonic()
-    hard={"rank":1,"head":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","spoken":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","publisher":"Synthetic source","category":"WEATHER","verification":{"verified":True},"visual_scene":"map_weather"}
+    hard={"rank":1,"head":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","spoken":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","publisher":"Synthetic source","category":"WEATHER","verification":{"verified":True},"visual_scene":"generic"}
     low={"rank":2,"head":"Library announces extended routine opening hours","spoken":"Library announces extended routine opening hours","publisher":"Synthetic source","category":"LOCAL","verification":{"verified":True},"visual_scene":"generic"}
     def brief(item):
         return {"hook":item["head"],"items":[item]}
