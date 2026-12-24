@@ -1,7 +1,7 @@
 {
-  "request_id": "recipient-encrypted-full-proof-20261224",
+  "request_id": "recipient-encrypted-full-proof-remediation-20261224",
   "edition": "evening",
   "model": "Qwen3.5-4B-Q4_K_M",
   "publishing_disabled": true,
-  "output": "recipient-encrypted only"
+  "output": "recipient-encrypted per-stage only"
 }

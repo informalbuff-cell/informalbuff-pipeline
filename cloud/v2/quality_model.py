@@ -210,6 +210,41 @@ def _word_ngrams(text: str, n: int=8) -> set[tuple[str,...]]:
     words=re.findall(r"[a-z0-9]+",text.lower())
     return {tuple(words[i:i+n]) for i in range(max(0,len(words)-n+1))}
 
+def cover_hook_valid(hook: str,item: dict) -> bool:
+    if not isinstance(hook,str) or not 4<=len(hook.split())<=9 or len(hook)>82 or re.search(r'https?://|["“”!?]|\n',hook):return False
+    source=" ".join([str(item.get("head") or "")]+[str(c.get("text") or "") for c in item.get("context_sentences",[]) if c.get("verified") is True])
+    if _word_ngrams(hook,5)&_word_ngrams(source,5):return False
+    return not numeric_source_issues({"items":[dict(item,spoken=hook)]})
+
+def propose_cover_hook(model,item: dict) -> dict:
+    if item.get("verification",{}).get("verified") is not True:return {"passed":False}
+    source=" ".join([str(item.get("head") or "")]+[str(c.get("text") or "") for c in item.get("context_sentences",[]) if c.get("verified") is True])[:1000]
+    schema={"type":"object","additionalProperties":False,"required":["hook"],"properties":{"hook":{"type":"string","maxLength":82}}}
+    system=("Write a concise original documentary thumbnail phrase, 4–9 words, grounded only in source. "
+            "No clickbait, new facts, direct quotes, question marks or copied long phrases. JSON only: hook string.")
+    payload=[{"type":"text","text":json.dumps({"source":source},ensure_ascii=False)}]
+    for attempt in range(2):
+        raw=model.complete(system,payload,max_tokens=48,schema=schema)
+        hook=raw.get("hook") if isinstance(raw,dict) and set(raw)=={"hook"} else None
+        if not cover_hook_valid(hook,item):continue
+        check=model.complete("Verify every claim in the hook against source. JSON only: supported boolean.",
+            [{"type":"text","text":json.dumps({"source":source,"claim":hook},ensure_ascii=False)}],max_tokens=24,
+            schema={"type":"object","additionalProperties":False,"required":["supported"],"properties":{"supported":{"type":"boolean"}}})
+        if isinstance(check,dict) and set(check)=={"supported"} and check["supported"] is True:
+            return {"passed":True,"hook":hook,"schema_repairs":attempt}
+    return {"passed":False}
+
+def review_cover_hook(item: dict,enabled: bool) -> dict:
+    t=time.monotonic()
+    if not enabled:return {"enabled":False,"passed":False,"issues":[],"elapsed_seconds":0}
+    try:
+        with LocalModel(Path(os.environ["INFORMALBUFF_LLAMA_SERVER"]),Path(os.environ["INFORMALBUFF_QWEN_DIR"]),vision=False) as model:
+            result=propose_cover_hook(model,item)
+    except Exception:
+        result={"passed":False}
+    result.update(enabled=True,elapsed_seconds=round(time.monotonic()-t,3),issues=[] if result["passed"] else [{"code":"weak_hook","severity":"blocking","scene_rank":0}])
+    return result
+
 def original_summary_valid(summary: str, item: dict) -> bool:
     if not isinstance(summary,str):return False
     words=summary.split()

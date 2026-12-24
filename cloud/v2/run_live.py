@@ -146,6 +146,15 @@ def main() -> int:
         brief = quality.apply_editorial_order(brief, editorial)
         brief["hook"] = f"{live_news._hook_phrase(str(brief['items'][0]['head']))}. Ten stories in one minute."
         (work / "live-brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=2)+"\n")
+    cover_verdict=quality.review_cover_hook(brief["items"][0],enabled=args.quality_model)
+    if cover_verdict.get("passed"):
+        brief["items"][0]["cover_hook"]=cover_verdict["hook"]
+        brief["items"][0]["cover_hook_verified"]=True
+    if args.quality_model:
+        editorial["passed"]=bool(editorial.get("passed") and cover_verdict.get("passed"))
+        editorial["issues"]+=cover_verdict.get("issues",[])
+        editorial["elapsed_seconds"]+=cover_verdict.get("elapsed_seconds",0)
+    (work / "live-brief.json").write_text(json.dumps(brief,ensure_ascii=False,indent=2)+"\n")
     rights_summary = live_rights.validate_live_brief(brief)
     ledger = live_rights.build_live_rights_ledger(brief)
     (out / "rights-ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
@@ -187,6 +196,10 @@ def main() -> int:
         audio_retry=1
         (work / "live-brief.json").write_text(json.dumps(brief,ensure_ascii=False,indent=2)+"\n")
         editorial=quality.review_with_model("editorial",brief,enabled=args.quality_model)
+        if args.quality_model:
+            editorial["passed"]=bool(editorial.get("passed") and cover_verdict.get("passed"))
+            editorial["issues"]+=cover_verdict.get("issues",[])
+            editorial["elapsed_seconds"]+=cover_verdict.get("elapsed_seconds",0)
         timings["audio_s"] += round(run([sys.executable,"audio_live.py"],work,env,"bounded script-duration retry; no speedup"),2)
     # 4. Picture + cover.
     timings["picture_s"] = round(run([sys.executable, "render_live.py"], work, env, "original code-generated picture render"), 2)

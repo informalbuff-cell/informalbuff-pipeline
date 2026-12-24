@@ -17,6 +17,9 @@ def main():
         p=directory/"qa-summary-public.json"; q=directory/qa_name
         if not p.is_file() or not q.is_file():continue
         sanitized=json.loads(p.read_text())
-        sanitized["technical_metrics"]=metrics_from_qa(json.loads(q.read_text()))
+        qa=json.loads(q.read_text())
+        sanitized["technical_metrics"]=metrics_from_qa(qa)
+        allowed={"decoded_ok","duration_ok","sample_rate_ok","resolution_ok","fps_ok","codec_ok","loudness_target_ok","peak_target_ok","clipping_ok","voice_music_balance_ok","natural_voice_ok","captions_ok","thumbnail_ok","rights_ok","freshness_ok","visual_diversity_ok","maps_ok","facts_verified_ok","media_verified_ok","context_sentences_ok"}
+        sanitized["technical_gate_detail"]={k:v for k,v in (qa.get("gates") or {}).items() if k in allowed and type(v) is bool}
         p.write_text(json.dumps(sanitized,indent=2)+"\n")
 if __name__=="__main__":main()

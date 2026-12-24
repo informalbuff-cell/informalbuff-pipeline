@@ -27,3 +27,9 @@ def test_cover_no_body_paragraph_and_long_fallback_not_literal_copy(tmp_path):
     assert len(cover_tagline(item).split())<=8 and "sentence" not in cover_tagline(item)
     doc=build_long_brief({"items":[item],"hook":"Library update"},tmp_path/"brief.json")
     assert "long synthetic source sentence" not in " ".join(x["text"] for x in doc["lines"])
+
+def test_cover_uses_only_validated_short_hook():
+    item={"category":"HEALTH","visual_scene":"generic","cover_hook":"New health guidance sparks interest"}
+    assert "New health" not in cover_tagline(item)
+    item["cover_hook_verified"]=True
+    assert cover_tagline(item)=="New health guidance sparks interest"

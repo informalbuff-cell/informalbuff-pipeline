@@ -23,7 +23,7 @@ def build_long_brief(brief: dict, out_path: Path, summaries: dict | None = None)
         if item:
             seg.update({k: item.get(k) for k in ("rank", "category", "head", "publisher", "url", "published_label",
                                                   "visual_scene", "map_countries", "facts", "media", "visual_type",
-                                                  "visual_license", "visual_attribution", "verification")})
+                                                  "visual_license", "visual_attribution", "verification","cover_hook","cover_hook_verified")})
             seg["segment_sources"] = item.get("context_sentences") or []
             seg["context_sentences"] = seg["segment_sources"]
         segments.append(seg)

@@ -28,14 +28,15 @@ ALLOWLIST=(
     "evening-long/InformalBuff-Longform-v2-cover.jpg",
 )
 
-def encrypt_bundle(root: Path, dest: Path, public_pem: bytes=PUBLIC_KEY) -> int:
+def encrypt_bundle(root: Path, dest: Path, public_pem: bytes=PUBLIC_KEY, *, kind: str="both") -> int:
     root=root.resolve()
     public=serialization.load_pem_public_key(public_pem)
     if not isinstance(public,rsa.RSAPublicKey) or public.key_size!=3072:
         raise ValueError("recipient key must be RSA-3072")
+    allowed={"both":ALLOWLIST,"short":ALLOWLIST[:2],"long":ALLOWLIST[2:]}[kind]
     selected=[]
     total=0
-    for name in ALLOWLIST:
+    for name in allowed:
         path=root/name
         if path.is_symlink() or not path.is_file(): continue
         path.resolve().relative_to(root)
@@ -56,5 +57,8 @@ def encrypt_bundle(root: Path, dest: Path, public_pem: bytes=PUBLIC_KEY) -> int:
     return len(selected)
 
 if __name__=="__main__":
-    count=encrypt_bundle(Path("out"),Path("out/proof.enc"))
+    import argparse
+    ap=argparse.ArgumentParser();ap.add_argument("--kind",choices=["short","long","both"],default="both");args=ap.parse_args()
+    dest=Path("out/proof.enc" if args.kind=="both" else f"out/proof-{args.kind}.enc")
+    count=encrypt_bundle(Path("out"),dest,kind=args.kind)
     print("encrypted final sample count:",count)

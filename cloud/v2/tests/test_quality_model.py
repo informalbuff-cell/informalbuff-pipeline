@@ -158,3 +158,13 @@ def test_original_long_paraphrase_no_body_copy_or_numeric_invention():
             return {"summary":original} if "summary" in schema["required"] else {"supported":True}
     result=q.paraphrase_long(Model(),{"items":[item]})
     assert result["passed"] and result["summaries"][1]==original
+
+def test_cover_hook_is_original_and_supported():
+    item={"rank":1,"head":"City issues flood warning after heavy rain","publisher":"Synthetic","verification":{"verified":True},"context_sentences":[{"verified":True,"text":"Forecasters expect additional rain."}]}
+    assert q.cover_hook_valid("Flood alert for city residents",item)
+    assert not q.cover_hook_valid("City issues flood warning after heavy rain",item)
+    assert not q.cover_hook_valid("City faces 200 km/h winds",item)
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            return {"hook":"Flood alert for city residents"} if "hook" in schema["required"] else {"supported":True}
+    assert q.propose_cover_hook(Model(),item)["passed"]

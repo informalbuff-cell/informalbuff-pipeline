@@ -73,7 +73,9 @@ def main() -> int:
         spoken={seg["rank"]:" ".join(seg.get("texts",[])) for seg in long_brief["segments"] if seg["kind"]=="story"}
         return dict(live_brief,qa_cover_title="THE DAY IN 10 STORIES",qa_cover_hook=cover_tagline(live_brief["items"][0]),items=[dict(item,spoken=spoken[item["rank"]]) for item in live_brief["items"]])
     editorial=quality.review_with_model("editorial",qa_brief_for_long(),enabled=args.quality_model)
-    editorial["passed"]=bool(editorial.get("passed") and paraphrase.get("passed"))
+    editorial["passed"]=bool(editorial.get("passed") and paraphrase.get("passed") and live_brief["items"][0].get("cover_hook_verified") is True)
+    if args.quality_model and live_brief["items"][0].get("cover_hook_verified") is not True:
+        editorial["issues"].append({"code":"weak_hook","severity":"blocking","scene_rank":0})
     editorial["issues"]+=paraphrase.get("issues",[])
     editorial["elapsed_seconds"]+=paraphrase.get("elapsed_seconds",0)
 

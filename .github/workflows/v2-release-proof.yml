@@ -12,7 +12,7 @@ concurrency:
 jobs:
   evening:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,40 +33,67 @@ jobs:
           echo "KOKORO_MODEL_DIR=$RUNNER_TEMP/kokoro" >> "$GITHUB_ENV"
       - name: Install verified local quality model
         run: bash cloud/v2/install_quality_model.sh "$RUNNER_TEMP/quality-model" 4b
-      - name: Short and long-form release QA only (no public content, no posts)
+      - name: Short release QA only
+        id: short
+        continue-on-error: true
         env:
           FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
           INFORMALBUFF_PUBLISHING_ENABLED: "false"
         run: |
           mkdir -p out
           set +e
+          echo "short QA started (private log)"
           python cloud/v2/run_live.py --out out/evening --quality-model > "$RUNNER_TEMP/short-render-private.log" 2>&1
-          SHORT=$?
-          LONG=2
-          if test -f out/evening/work/live-brief.json; then
-            python cloud/v2/run_long.py --from-live out/evening --out out/evening-long --quality-model > "$RUNNER_TEMP/long-render-private.log" 2>&1
-            LONG=$?
-          fi
+          RESULT=$?
           python cloud/v2/proof_metrics.py
-          python -c 'import json,pathlib; paths=list(pathlib.Path("out").glob("*/qa-summary-public.json")); print(json.dumps([json.loads(p.read_text()) for p in paths],indent=2))'
-          echo "short=$SHORT long=$LONG"
-          test "$SHORT" = 0 && test "$LONG" = 0
-      - name: Encrypt only final samples to owner recipient (no plaintext upload)
+          python -c 'import json,pathlib; p=pathlib.Path("out/evening/qa-summary-public.json");print(json.dumps(json.loads(p.read_text()),indent=2) if p.is_file() else "short summary unavailable")'
+          echo "short_exit=$RESULT"
+          exit "$RESULT"
+      - name: Encrypt short final media only
         if: always()
-        run: python cloud/v2/encrypt_proof.py
-      - name: Upload recipient-encrypted proof only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: informalbuff-recipient-encrypted-proof-${{ github.run_id }}
-          retention-days: 1
-          if-no-files-found: warn
-          path: out/proof.enc
-      - name: Upload only sanitized machine-readable summaries
+        run: python cloud/v2/encrypt_proof.py --kind short
+      - name: Upload encrypted short and sanitized short summary
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: informalbuff-release-proof-summary-${{ github.run_id }}
+          name: informalbuff-recipient-encrypted-short-${{ github.run_id }}
           retention-days: 1
           if-no-files-found: warn
-          path: out/*/qa-summary-public.json
+          path: |
+            out/proof-short.enc
+            out/evening/qa-summary-public.json
+      - name: Long release QA only
+        id: long
+        if: always() && !cancelled()
+        continue-on-error: true
+        env:
+          FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
+          INFORMALBUFF_PUBLISHING_ENABLED: "false"
+        run: |
+          test -f out/evening/work/live-brief.json || exit 2
+          set +e
+          echo "long QA started (private log)"
+          python cloud/v2/run_long.py --from-live out/evening --out out/evening-long --quality-model > "$RUNNER_TEMP/long-render-private.log" 2>&1
+          RESULT=$?
+          python cloud/v2/proof_metrics.py
+          python -c 'import json,pathlib; p=pathlib.Path("out/evening-long/qa-summary-public.json");print(json.dumps(json.loads(p.read_text()),indent=2) if p.is_file() else "long summary unavailable")'
+          echo "long_exit=$RESULT"
+          exit "$RESULT"
+      - name: Encrypt long final media only
+        if: always()
+        run: python cloud/v2/encrypt_proof.py --kind long
+      - name: Upload encrypted long and sanitized long summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informalbuff-recipient-encrypted-long-${{ github.run_id }}
+          retention-days: 1
+          if-no-files-found: warn
+          path: |
+            out/proof-long.enc
+            out/evening-long/qa-summary-public.json
+      - name: Final release-proof verdict (publishing remains disabled)
+        if: always()
+        run: |
+          test "${{ steps.short.outcome }}" = success
+          test "${{ steps.long.outcome }}" = success
