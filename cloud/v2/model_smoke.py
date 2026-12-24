@@ -48,6 +48,6 @@ def main():
             neg=q.vision_review(model,[(1,bad)],brief(hard))
             print(json.dumps({"negative_visual_score":neg["score"],"negative_visual_passed":neg["passed"],"negative_issues":neg["issues"]}),flush=True)
         passed=bool(positive["passed"] and positive["score"]>negative["score"] and not negative["passed"] and v["passed"] and not neg["passed"] and v["score"]>neg["score"])
-        print(json.dumps({"model":q.MODEL,"fixture_validation_passed":passed,"elapsed_seconds":round(time.monotonic()-start,3),"production_validated":False}),flush=True)
+        print(json.dumps({"model":q.model_info()[0],"fixture_validation_passed":passed,"elapsed_seconds":round(time.monotonic()-start,3),"production_validated":False}),flush=True)
         if not passed:raise RuntimeError("fixture quality discrimination failed")
 if __name__=="__main__":main()

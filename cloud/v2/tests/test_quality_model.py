@@ -39,7 +39,7 @@ def test_malformed_model_response_rejected():
 
 def test_visual_gate_real_image_payload(tmp_path):
     p=tmp_path/"frame.jpg";from PIL import Image;Image.new("RGB",(100,100),"white").save(p)
-    model=FakeModel({"score":91,"issue":"text_overlap","blocking":True})
+    model=FakeModel(dict(edge_clipping=False,text_overlap=True,topic_mismatch=False,unreadable=False,misleading=False))
     result=q.vision_review(model,[(1,p)],brief())
     assert not result["passed"]
 
@@ -88,8 +88,8 @@ def test_vision_schema_binds_rank_and_one_repair(tmp_path):
         def complete(self,system,payload,**kwargs):
             self.calls+=1
             assert kwargs["schema"]["additionalProperties"] is False
-            if self.calls==1: return {"score":90,"issue":"unknown","blocking":False}
-            return {"score":88,"issue":"text_overlap","blocking":True}
+            if self.calls==1: return {"unknown":False}
+            return dict(edge_clipping=False,text_overlap=True,topic_mismatch=False,unreadable=False,misleading=False)
     m=Repairs()
     result=q.vision_review(m,[(1,p)],brief())
     assert m.calls==2 and result["schema_repairs"]==1 and not result["passed"]
@@ -106,5 +106,13 @@ def test_source_dossier_modality_is_explicit_not_fake_photo(tmp_path):
         def complete(self,system,payload,**kwargs):
             data=json.loads(payload[0]["text"])
             assert data["expected_modality"]=="documentary source dossier using verified story text; no map or photo expected"
-            return {"score":85,"issue":"none","blocking":False}
+            return dict(edge_clipping=False,text_overlap=False,topic_mismatch=False,unreadable=False,misleading=False)
     assert q.vision_review(Capture(),[(1,p)],doc)["passed"]
+
+def test_binary_visual_ground_truth_score_and_blocking():
+    good=dict(edge_clipping=False,text_overlap=False,topic_mismatch=False,unreadable=False,misleading=False)
+    assert q.validate_frame_review(good,q.VISUAL_CODES|{"fact_mismatch"},1)["score"]==100
+    bad=dict(good,text_overlap=True)
+    v=q.validate_frame_review(bad,q.VISUAL_CODES|{"fact_mismatch"},1)
+    assert v["score"]==75 and not v["passed"] and v["issues"][0]["code"]=="text_overlap"
+    with pytest.raises(ValueError):q.validate_frame_review(dict(good,text_overlap="false"),q.VISUAL_CODES,1)

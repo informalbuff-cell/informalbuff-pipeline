@@ -23,6 +23,16 @@ MODEL_FILES = {
     "Qwen3.5-4B-Q4_K_M.gguf": "b7508d8b4a652bc020a439aafdd4ce1527d49774865ce3334a43b16dbeaa90ca",
     "mmproj-F16.gguf": "d293cd66fd524937c9bd5f37e802d5cdab553eae3d53979a1c02eb6d9e81b6ea",
 }
+MODEL_VARIANTS={
+    "4b":(MODEL,MODEL_FILES),
+    "2b":("Qwen3.5-2B-Q4_K_M",{
+        "Qwen3.5-2B-Q4_K_M.gguf":"a8b50de00b780c0f3c16f07cb041a1ecd678b6e22fd8cde91e57fe4b5031523b",
+        "mmproj-Qwen3.5-2B-f16.gguf":"044a0ea136cca70711ae16e23b24d754b44eab6f2462d187aee4d7c7a9503d36",
+    }),
+}
+def model_info():
+    return MODEL_VARIANTS[os.environ.get("INFORMALBUFF_QWEN_VARIANT","4b")]
+
 ISSUES = {"source_mismatch", "weak_hook", "low_news_value", "text_clipped",
           "text_overlap", "irrelevant_media", "weak_hierarchy", "repetitive_scene",
           "fact_mismatch", "illegible_caption", "model_unavailable", "invalid_model_response"}
@@ -43,6 +53,7 @@ class LocalModel:
     def __init__(self, binary: Path, directory: Path, port: int = 18993, *, vision: bool = True):
         self.binary, self.directory, self.port = binary, directory, port
         self.vision = vision
+        self.model, self.files = model_info()
         self.deadline = time.monotonic() + 900
         self.proc = None
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -50,17 +61,17 @@ class LocalModel:
         version = subprocess.check_output([str(self.binary), "--version"], stderr=subprocess.STDOUT, timeout=15, text=True)
         if not re.search(r"(?<!\d)" + RUNNER_VERSION + r"(?!\d)", version):
             raise RuntimeError("runner version mismatch")
-        for name, expected in MODEL_FILES.items():
+        for name, expected in self.files.items():
             if not self.vision and name.startswith("mmproj"):
                 continue
             if sha256(self.directory / name) != expected:
                 raise RuntimeError("Qwen checksum mismatch")
-        args = [str(self.binary), "-m", str(self.directory / next(iter(MODEL_FILES))),
-                "--host", "127.0.0.1", "--port", str(self.port), "--alias", MODEL,
+        args = [str(self.binary), "-m", str(self.directory / next(iter(self.files))),
+                "--host", "127.0.0.1", "--port", str(self.port), "--alias", self.model,
                 "--ctx-size", "4096" if self.vision else "2048",
                 "--threads", str(min(os.cpu_count() or 4, 6)), "--n-gpu-layers", "0", "--jinja"]
         if self.vision:
-            args += ["--mmproj", str(self.directory / "mmproj-F16.gguf")]
+            args += ["--mmproj", str(self.directory / next(k for k in self.files if k.startswith("mmproj")))]
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(90):
@@ -84,7 +95,7 @@ class LocalModel:
                 self.proc.kill()
                 self.proc.wait()
     def complete(self, system: str, payload: list[dict], max_tokens: int = 128, schema: dict | None = None) -> dict:
-        body = {"model": MODEL, "messages": [{"role":"system","content":system},
+        body = {"model": self.model, "messages": [{"role":"system","content":system},
                 {"role":"user","content":payload}], "temperature":0.0, "max_tokens":max(16,min(256,max_tokens)),
                 "chat_template_kwargs":{"enable_thinking":False}, "response_format":{"type":"json_object"}}
         if schema is not None:
@@ -202,7 +213,7 @@ def image_payload(path: Path) -> dict:
     # Bound image encoder workload without changing the actual rendered frame or QA report.
     with Image.open(path) as im:
         im = im.convert("RGB")
-        im.thumbnail((640,640), Image.Resampling.LANCZOS)
+        im.thumbnail((768,768), Image.Resampling.LANCZOS)
         buf=BytesIO(); im.save(buf,format="JPEG",quality=86)
     data = base64.b64encode(buf.getvalue()).decode("ascii")
     return {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,"+data}}
@@ -218,33 +229,41 @@ def sample_frames(video: Path, cover: Path, timestamps: list[float], sample_dir:
         frames.append((rank,dest))
     return frames
 
+VISUAL_RUBRIC={
+    "edge_clipping":("text_clipped",25),
+    "text_overlap":("text_overlap",25),
+    "topic_mismatch":("irrelevant_media",25),
+    "unreadable":("illegible_caption",25),
+    "misleading":("fact_mismatch",25),
+}
 def vision_schema(allowed: set[str]) -> dict:
-    return {"type":"object","additionalProperties":False,"required":["score","issue","blocking"],
-        "properties":{"score":{"type":"integer","minimum":0,"maximum":100},
-        "issue":{"type":"string","enum":["none"]+sorted(allowed)},
-        "blocking":{"type":"boolean"}}}
+    return {"type":"object","additionalProperties":False,"required":list(VISUAL_RUBRIC),
+            "properties":{k:{"type":"boolean"} for k in VISUAL_RUBRIC}}
 
 def validate_frame_review(raw: dict, allowed: set[str], rank: int) -> dict:
-    # Frame rank comes from trusted pipeline metadata, not model output.
-    if not isinstance(raw,dict) or set(raw)!={"score","issue","blocking"} or type(raw["blocking"]) is not bool:
-        raise ValueError("invalid compact visual object")
-    code=raw["issue"]
-    if code!="none" and code not in allowed:
-        raise ValueError("unknown visual issue")
-    if code=="none" and raw["blocking"]:
-        raise ValueError("contradictory visual issue")
-    normalized=[] if code=="none" else [{"code":code,"severity":"blocking" if raw["blocking"] else "warning","scene_rank":rank}]
-    return validate_review({"score":raw["score"],"issues":normalized},allowed,{rank})
+    if not isinstance(raw,dict) or set(raw)!=set(VISUAL_RUBRIC) or any(type(v) is not bool for v in raw.values()):
+        raise ValueError("invalid binary visual rubric")
+    issues=[];score=100
+    for key,(code,weight) in VISUAL_RUBRIC.items():
+        if raw[key]:
+            if code not in allowed:raise ValueError("unapproved rubric issue")
+            score-=weight
+            issues.append({"code":code,"severity":"blocking","scene_rank":rank})
+    return validate_review({"score":max(0,score),"issues":issues},allowed,{rank})
 
 def vision_review(model, frames: list[tuple[int,Path]], brief: dict, reference: Path|None = None) -> dict:
     issues, scores = [], []
     allowed = VISUAL_CODES | {"fact_mismatch"}
     schema=vision_schema(allowed)
     by_rank = {i["rank"]:i for i in brief["items"]}
-    system = ("Visual news QA. Check visible text clipping/overlap, readable hierarchy, source/scene relevance, "
-              "misleading imagery, and factual mismatch. A labeled source dossier is valid when documentary evidence—not event footage—is intended. Do not require a photo or map unless the expected visual modality calls for it. Return only the worst visible issue, if any. "
-              'JSON only: {"score":0..100,"issue":"none" or enum,"blocking":true or false}. '
-              "Issue enum: "+", ".join(sorted(allowed))+". Blocking if any serious flaw; none only if no problem.")
+    system = ("Visual news inspection. Assess only actual visible defects, not hypothetical ones. "
+        "edge_clipping means letters cut off at an image or card edge, not text wrapping. "
+        "text_overlap means letters collide with other text or essential graphics. "
+        "topic_mismatch means visible information is unrelated to the verified title. "
+        "unreadable means primary headline or essential factual label cannot be read. "
+        "misleading means unsupported number or image implying actual event without label. "
+        "A labeled source dossier is valid when that modality is expected; no event photo/map is then required. "
+        'Return exactly five JSON booleans, true only when defect is visible: {"edge_clipping":false,"text_overlap":false,"topic_mismatch":false,"unreadable":false,"misleading":false}.')
     repairs=0
     for rank,frame in frames:
         info = by_rank.get(rank,{})
@@ -264,7 +283,7 @@ def vision_review(model, frames: list[tuple[int,Path]], brief: dict, reference: 
             # One repair per stage total, not an unbounded loop. Never accept unknown labels.
             if repairs>=1: raise
             repairs+=1
-            raw=model.complete(system+" Prior answer invalid. Return exactly score integer, issue enum, blocking boolean.",payload,max_tokens=128,schema=schema)
+            raw=model.complete(system+" Prior answer invalid. Return exactly the five required boolean defect fields.",payload,max_tokens=128,schema=schema)
             checked=validate_frame_review(raw,allowed,rank)
         scores.append(checked["score"])
         issues.extend(checked["issues"])
@@ -291,7 +310,7 @@ def review_with_model(stage: str, *args, enabled: bool) -> dict:
 
 def write_summary(path: Path, edition: str, technical: bool, editorial: dict, visual: dict, attempts: int) -> dict:
     report={"schema_version":1,"edition":edition,"generated_at":datetime.now(timezone.utc).isoformat(),
-            "model":{"backend":MODEL,"enabled":bool(editorial.get("enabled") and visual.get("enabled")),
+            "model":{"backend":model_info()[0],"enabled":bool(editorial.get("enabled") and visual.get("enabled")),
                      "passed":bool(editorial.get("passed") and visual.get("passed")),
                      "elapsed_seconds":round(float(editorial.get("elapsed_seconds",0))+float(visual.get("elapsed_seconds",0)),3)},
             "gates":{"technical":bool(technical),"editorial":bool(editorial.get("passed")),"visual":bool(visual.get("passed"))},
