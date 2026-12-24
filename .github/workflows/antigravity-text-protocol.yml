@@ -20,5 +20,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -q pytest
-      - run: python -m pytest -q local_automation/tests/test_antigravity_text.py local_automation/tests/test_antigravity_historical_v4.py local_automation/tests/test_antigravity_historical_repair.py
+      - run: python -m pytest -q local_automation/tests/test_antigravity_text.py local_automation/tests/test_antigravity_historical_v4.py local_automation/tests/test_antigravity_historical_repair.py local_automation/tests/test_antigravity_atom_brief.py
 # No agy CLI, user credentials, inference, source downloads or publication in CI.
