@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, feat/informalbuff-2.0]
 
 permissions:
   contents: read
@@ -23,7 +23,7 @@ jobs:
       - name: V2 unit and contract tests
         run: python -m pytest -q cloud/v2/tests
       - name: Compile check
-        run: python -m py_compile cloud/v2/live_news.py cloud/v2/live_rights.py cloud/v2/media_resolver.py cloud/v2/audio_live.py cloud/v2/render_live.py cloud/v2/run_live.py cloud/v2/long_form.py cloud/v2/audio_long.py cloud/v2/render_long.py cloud/v2/run_long.py cloud/v2/publish.py cloud/v2/schedule.py cloud/v2/publishing/buffer_live.py cloud/v2/publishing/youtube_oauth.py
+        run: python -m py_compile cloud/v2/live_news.py cloud/v2/live_rights.py cloud/v2/media_resolver.py cloud/v2/audio_live.py cloud/v2/render_live.py cloud/v2/run_live.py cloud/v2/long_form.py cloud/v2/audio_long.py cloud/v2/render_long.py cloud/v2/run_long.py cloud/v2/publish.py cloud/v2/schedule.py cloud/v2/publishing/buffer_live.py cloud/v2/publishing/youtube_oauth.py cloud/v2/quality_model.py
       - name: Publishing dry-run contract (no network writes)
         run: |
           printf 'x%.0s' {1..200} > /tmp/short.mp4

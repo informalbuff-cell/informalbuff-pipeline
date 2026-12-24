@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import fcntl
+from contextlib import contextmanager
 import os
 import tempfile
 from dataclasses import dataclass, asdict
@@ -74,10 +76,11 @@ class ReceiptStore:
 
     def should_skip(self, key: str) -> bool:
         r = self.get(key)
-        return bool(r and r.get("status") in {"POSTED", "SCHEDULED", "DRY_RUN"})
+        return bool(r and r.get("status") in {"POSTED", "SCHEDULED", "DRY_RUN", "UNCERTAIN", "UPLOADED_PRIVATE", "IN_FLIGHT"})
 
     def hold(self, key: str, reason: str = "") -> None:
-        self._set(key, {"status": "UNCERTAIN", "reason": reason, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+        prev = self.get(key) or {}
+        self._set(key, {"status": "UNCERTAIN", "reason": reason, "receipt":prev.get("receipt") or {}, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
     def mark(self, key: str, status: str, receipt: dict | None = None) -> None:
         self._set(key, {"status": status, "receipt": receipt or {}, "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
@@ -88,7 +91,22 @@ class ReceiptStore:
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump(self.data, f, indent=2, sort_keys=True)
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(tmp, self.path)
+            dfd = os.open(self.path.parent, os.O_RDONLY)
+            try: os.fsync(dfd)
+            finally: os.close(dfd)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
+
+
+@contextmanager
+def receipt_lock(path: Path):
+    path=Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(path.suffix+".lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try: yield
+        finally: fcntl.flock(lock, fcntl.LOCK_UN)

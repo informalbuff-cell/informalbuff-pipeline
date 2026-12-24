@@ -1,0 +1,82 @@
+import json
+import sys
+from pathlib import Path
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import quality_model as q
+
+class FakeModel:
+    def __init__(self, raw): self.raw=raw
+    def complete(self, system, payload): return self.raw
+
+def brief():
+    return {"hook":"A verified update", "items":[
+        {"rank":1,"head":"Verified A","spoken":"Verified A","verification":{"verified":True}},
+        {"rank":2,"head":"Verified B","spoken":"Verified B","verification":{"verified":True}},
+    ]}
+
+def test_editor_reorders_only_verified_existing_text():
+    doc=brief()
+    verdict=q.editorial_review(FakeModel({"score":90,"rank_order":[2,1],"issues":[]}),doc)
+    assert verdict["passed"]
+    edited=q.apply_editorial_order(doc,verdict)
+    assert [i["head"] for i in edited["items"]]==["Verified B","Verified A"]
+    assert [i["rank"] for i in edited["items"]]==[1,2]
+
+def test_fabricated_story_rank_and_blocking_issue_rejected():
+    with pytest.raises(ValueError):
+        q.editorial_review(FakeModel({"score":90,"rank_order":[7,1],"issues":[]}),brief())
+    verdict=q.editorial_review(FakeModel({"score":90,"rank_order":[2,1],"issues":[{"code":"fact_mismatch","severity":"blocking","scene_rank":1}]}),brief())
+    assert not verdict["passed"]
+    assert q.apply_editorial_order(brief(),verdict)["items"][0]["head"]=="Verified A"
+
+def test_malformed_model_response_rejected():
+    with pytest.raises(ValueError):
+        q.validate_review({"score":True,"issues":[]},q.EDITOR_CODES,{1})
+    with pytest.raises(ValueError):
+        q.validate_review({"score":99,"issues":[{"code":"raw_story_text","severity":"warning","scene_rank":1}]},q.EDITOR_CODES,{1})
+
+def test_visual_gate_real_image_payload(tmp_path):
+    p=tmp_path/"frame.jpg";p.write_bytes(b"sample-frame-data")
+    model=FakeModel({"score":91,"issues":[{"code":"text_overlap","severity":"blocking","scene_rank":1}]})
+    result=q.vision_review(model,[(1,p)],brief())
+    assert not result["passed"]
+
+def test_disabled_model_never_reports_pass(tmp_path):
+    disabled=q.review_with_model("editorial",brief(),enabled=False)
+    report=q.write_summary(tmp_path/"qa.json","short",True,disabled,disabled,1)
+    assert report["gates"]=={"technical":True,"editorial":False,"visual":False}
+    assert report["publication"]=={"enabled":False}
+    assert not report["model"]["passed"]
+
+def test_public_summary_strips_model_extras(tmp_path):
+    x={"enabled":True,"passed":False,"score":77,"issues":[{"code":"text_overlap","severity":"blocking","scene_rank":1,"raw":"DO NOT SHARE"}]}
+    q.write_summary(tmp_path/"qa.json","short",True,x,x,1)
+    assert "DO NOT SHARE" not in (tmp_path/"qa.json").read_text()
+
+def test_numeric_claim_unit_and_value_must_be_source_bound():
+    doc=brief()
+    doc["items"][0]["head"]="Winds could reach 100 km/h"
+    doc["items"][0]["spoken"]="Winds could reach 100 km/h"
+    assert q.numeric_source_issues(doc)==[]
+    doc["items"][0]["spoken"]="Winds reached 200 km/h"
+    assert q.numeric_source_issues(doc)[0]["code"]=="fact_mismatch"
+    class NoModel:
+        def complete(self,*args): raise AssertionError("Unverified numeric claims must be rejected before model")
+    assert not q.editorial_review(NoModel(),doc)["passed"]
+    doc["items"][0]["spoken"]="Winds reached 100 km"
+    assert q.numeric_source_issues(doc)
+
+def test_compact_per_story_ranking_and_hard_rejection():
+    class Compact:
+        def __init__(self, results): self.results=iter(results)
+        def complete(self, system, payload, max_tokens):
+            assert max_tokens==48
+            return next(self.results)
+    doc=brief()
+    verdict=q.editorial_review_compact(Compact([{"supported":True,"importance":72},{"supported":True,"importance":93}]),doc)
+    assert verdict["passed"] and verdict["rank_order"]==[2,1]
+    verdict=q.editorial_review_compact(Compact([{"supported":False,"importance":90},{"supported":True,"importance":93}]),doc)
+    assert not verdict["passed"] and verdict["issues"][0]["code"]=="source_mismatch"
+    with pytest.raises(ValueError): q.editorial_review_compact(Compact([{"supported":"true","importance":90}]),doc)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import os
 import sys
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "publishing"))
-from schedule import PLATFORMS, ReceiptStore, idempotency_key, load_config, slot_for  # noqa: E402
+from schedule import PLATFORMS, ReceiptStore, idempotency_key, load_config, slot_for, receipt_lock  # noqa: E402
 from publishing.buffer_live import BufferClient, BufferError, LivePublishingDisabled  # noqa: E402
 from publishing.youtube_oauth import YouTubeError, YouTubeOAuth, YouTubeUploadDisabled, build_metadata  # noqa: E402
 
@@ -37,7 +38,7 @@ def make_plan(edition: str, short_path: str, long_path: str | None, captions: di
     return plan
 
 
-def run(edition: str, short_path: str, long_path: str | None, config_path: str | None, receipts_path: str | None, live: bool = False) -> dict:
+def _run(edition: str, short_path: str, long_path: str | None, config_path: str | None, receipts_path: str | None, live: bool = False) -> dict:
     cfg = load_config(Path(config_path) if config_path else None)
     captions = {}
     plan = make_plan(edition, short_path, long_path, captions)
@@ -49,7 +50,7 @@ def run(edition: str, short_path: str, long_path: str | None, config_path: str |
             except Exception:
                 pass
     plan = make_plan(edition, short_path, long_path, captions)
-    enabled = bool(cfg.get("enabled")) and bool(live) and os.environ.get("INFORMALBUFF_PUBLISHING_ENABLED", "").lower() == "true"
+    enabled = bool(cfg.get("enabled")) and cfg.get("dry_run", True) is False and bool(live) and os.environ.get("INFORMALBUFF_PUBLISHING_ENABLED", "").lower() == "true"
     summary = {"edition": edition, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "live": enabled, "dry_run": not enabled, "config_enabled": bool(cfg.get("enabled")), "plan": plan, "results": []}
     if not enabled:
         for item in plan:
@@ -57,7 +58,16 @@ def run(edition: str, short_path: str, long_path: str | None, config_path: str |
         if not captions:
             summary["warning"] = "no captions found yet; plan uses empty captions in dry-run"
         return summary
-    store = ReceiptStore(Path(receipts_path or "state/publish-receipts.json"))
+    if not receipts_path:
+        summary["error"] = "Live requires approved durable receipts path"; return summary
+    if any(datetime.fromisoformat(i["due_utc"]) <= datetime.now(timezone.utc) for i in plan):
+        summary["error"] = "Past due slot; refusing live upload or publish"; return summary
+    for item in plan:
+        if not release_ready(Path(item["media"]), item["kind"]):
+            summary["error"] = "Model and technical release QA not verified for media"; return summary
+    store = ReceiptStore(Path(receipts_path))
+    if all(store.should_skip(i["idempotency_key"]) for i in plan):
+        summary["results"] = [{"platform":i["platform"],"idempotency_key":i["idempotency_key"],"status":"SKIPPED_IDEMPOTENT"} for i in plan]; return summary
     bclient = BufferClient(live=True)
     check = bclient.check()
     if not check.get("ok"):
@@ -67,15 +77,33 @@ def run(edition: str, short_path: str, long_path: str | None, config_path: str |
     org = check["organization_id"]
     matched = check["matched"]
     asset_id = None
-    short_item = next((i for i in plan if i["kind"] == "short"), None)
-    if short_item:
-        try:
-            up = bclient.upload_video(Path(short_item["media"]), org)
-            asset_id = up["asset_id"]
-            summary["upload"] = up
-        except Exception as exc:
-            summary["error"] = f"Buffer upload failed: {type(exc).__name__}: {str(exc)[:200]}"
-            return summary
+    pending_short = [i for i in plan if i["kind"] == "short" and not store.should_skip(i["idempotency_key"])]
+    if pending_short:
+        short_item = pending_short[0]
+        asset_key = idempotency_key(short_item["slot_key"], "buffer_asset")
+        media = Path(short_item["media"])
+        if not media.is_file():
+            summary["error"] = "Short media missing"; return summary
+        with media.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        previous = store.get(asset_key)
+        if previous:
+            receipt = previous.get("receipt") or {}
+            if previous.get("status") != "ASSET_UPLOADED" or receipt.get("sha256") != digest or not receipt.get("asset_id"):
+                summary["error"] = "Previous asset upload requires reconciliation"; return summary
+            asset_id = receipt["asset_id"]
+        else:
+            if datetime.fromisoformat(short_item["due_utc"]) <= datetime.now(timezone.utc):
+                summary["error"] = "Past due slot"; return summary
+            store.mark(asset_key, "IN_FLIGHT", {"sha256":digest})
+            try:
+                up = bclient.upload_video(media, org)
+                asset_id = up["asset_id"]
+                store.mark(asset_key, "ASSET_UPLOADED", {"asset_id":asset_id,"sha256":digest})
+                summary["upload"] = up
+            except Exception as exc:
+                store.hold(asset_key, type(exc).__name__)
+                summary["error"] = "Buffer asset upload uncertain; reconcile before retry"; return summary
     for item in plan:
         key = item["idempotency_key"]
         if item["platform"] in ("instagram", "facebook", "youtube"):
@@ -88,7 +116,10 @@ def run(edition: str, short_path: str, long_path: str | None, config_path: str |
             try:
                 ch = matched[item["platform"]]
                 title = captions.get("youtube_title") or (captions.get("default") or "InformalBuff briefing")[:95]
-                post = bclient.create_post(ch, item["caption"], asset_id, title=title, privacy=str(cfg.get("youtube_short_privacy") or "private"))
+                if datetime.fromisoformat(item["due_utc"]) <= datetime.now(timezone.utc):
+                    summary["error"]="Slot expired before create"; return summary
+                store.mark(key,"IN_FLIGHT",{"due_utc":item["due_utc"],"asset_id":asset_id})
+                post = bclient.create_post(ch, item["caption"], asset_id, title=title, privacy=str(cfg.get("youtube_short_privacy") or "private"), due_at=item["due_utc"])
                 store.mark(key, "SCHEDULED", {"post": post, "asset_id": asset_id})
                 summary["results"].append({"idempotency_key": key, "platform": item["platform"], "status": "SCHEDULED", "post_id": post.get("id"), "dueAt": post.get("dueAt")})
             except Exception as exc:
@@ -107,7 +138,11 @@ def run(edition: str, short_path: str, long_path: str | None, config_path: str |
             try:
                 yt = YouTubeOAuth()
                 md = build_metadata(captions.get("youtube_title") or "InformalBuff Evening Briefing", captions.get("youtube") or "", privacy=str(cfg.get("youtube", {}).get("privacy") or "private"))
+                if datetime.fromisoformat(item["due_utc"]) <= datetime.now(timezone.utc):
+                    summary["error"]="Slot expired before upload"; return summary
+                store.mark(key,"IN_FLIGHT",{"due_utc":item["due_utc"]})
                 res = yt.upload(Path(item["media"]), md, live=True)
+                store.mark(key,"UPLOADED_PRIVATE",{"video_id":res["video_id"],"verification_pending":True})
                 ver = yt.verify(res["video_id"])
                 store.mark(key, "UPLOADED_PRIVATE", {"upload": res, "verify": ver})
                 summary["results"].append({"idempotency_key": key, "platform": item["platform"], "status": "UPLOADED_PRIVATE", "video_id": ver.get("video_id"), "privacy": ver.get("privacy")})
@@ -116,6 +151,26 @@ def run(edition: str, short_path: str, long_path: str | None, config_path: str |
                 summary["results"].append({"idempotency_key": key, "platform": item["platform"], "status": "UNCERTAIN", "error": str(exc)[:240]})
     return summary
 
+
+def release_ready(path: Path, kind: str) -> bool:
+    """Bind technical/model QA to exact video; fail closed on old or absent reports."""
+    try:
+        qa=json.loads((path.parent / ("long-render-qa.json" if kind=="long" else "render-qa.json")).read_text())
+        public=json.loads((path.parent / "qa-summary-public.json").read_text())
+        with path.open("rb") as f: digest=hashlib.file_digest(f,"sha256").hexdigest()
+        return qa.get("release_ready") is True and qa.get("media_sha256")==digest and all(public.get("gates",{}).get(k) is True for k in ("technical","editorial","visual"))
+    except (OSError, ValueError, TypeError):
+        return False
+
+def run(edition: str, short_path: str, long_path: str | None, config_path: str | None, receipts_path: str | None, live: bool = False) -> dict:
+    cfg = load_config(Path(config_path) if config_path else None)
+    active = bool(live) and cfg.get("enabled") is True and cfg.get("dry_run", True) is False and os.environ.get("INFORMALBUFF_PUBLISHING_ENABLED","").lower()=="true"
+    if not active:
+        return _run(edition,short_path,long_path,config_path,receipts_path,live=False)
+    if not receipts_path or os.environ.get("INFORMALBUFF_DURABLE_RECEIPTS_CONFIRMED","").lower()!="true":
+        return {"error":"Shared durable receipts store must be verified before live execution","live":False,"results":[]}
+    with receipt_lock(Path(receipts_path)):
+        return _run(edition,short_path,long_path,config_path,receipts_path,live=True)
 
 def main():
     ap = argparse.ArgumentParser()

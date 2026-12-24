@@ -9,6 +9,10 @@ on:
         default: morning
         type: choice
         options: [morning, evening]
+      quality_model:
+        description: Require local text+vision QA (false is baseline-only)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -60,16 +64,26 @@ jobs:
           case "$EDITION" in morning|evening) ;; *) echo "invalid edition"; exit 2 ;; esac
           echo "edition=$EDITION" >> "$GITHUB_OUTPUT"
 
+      - name: Cache local quality model
+        if: inputs.quality_model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/informalbuff/quality-qwen
+          key: quality-qwen-b11146-pinned-v1
+      - name: Install pinned local quality model
+        if: inputs.quality_model
+        run: bash cloud/v2/install_quality_model.sh "$HOME/.cache/informalbuff/quality-qwen"
+
       - name: Live-news short render and QA (publishing disabled)
         env:
           FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
-        run: KOKORO_MODEL_DIR="$HOME/.cache/informalbuff/kokoro" python cloud/v2/run_live.py --out "out/${{ steps.edition.outputs.edition }}"
+        run: KOKORO_MODEL_DIR="$HOME/.cache/informalbuff/kokoro" python cloud/v2/run_live.py --out "out/${{ steps.edition.outputs.edition }}" ${{ inputs.quality_model && '--quality-model' || '' }}
 
       - name: Evening 16:9 long-form render and QA (publishing disabled)
         if: steps.edition.outputs.edition == 'evening'
         env:
           FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
-        run: KOKORO_MODEL_DIR="$HOME/.cache/informalbuff/kokoro" python cloud/v2/run_long.py --from-live out/evening --out out/evening-long
+        run: KOKORO_MODEL_DIR="$HOME/.cache/informalbuff/kokoro" python cloud/v2/run_long.py --from-live out/evening --out out/evening-long ${{ inputs.quality_model && '--quality-model' || '' }}
 
       - name: Consolidated publishing dry-run
         env:
@@ -88,19 +102,11 @@ jobs:
           fi
           python3 -c 'import json; d=json.load(open("out/publish-dryrun.json")); assert d["dry_run"] is True and all(r["status"]=="DRY_RUN" for r in d["results"]); print("publish dry-run OK", [r["platform"] for r in d["results"]])'
 
-      - name: Upload private QA artifact (1 day)
+      - name: Upload sanitized QA summary (public repository, no media)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: informalbuff-v2-production-qa-${{ steps.edition.outputs.edition }}-${{ github.run_id }}
+          name: informalbuff-v2-qa-summary-${{ steps.edition.outputs.edition }}-${{ github.run_id }}
           retention-days: 1
           if-no-files-found: warn
-          path: |
-            out/*.json
-            out/*/InformalBuff-*.mp4
-            out/*/InformalBuff-*cover.jpg
-            out/*/*.srt
-            out/*/*.json
-            out/*/*.txt
-            out/*/work/*.json
-            out/*/work/media/*
+          path: out/*/qa-summary-public.json

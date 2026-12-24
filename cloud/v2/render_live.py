@@ -447,20 +447,17 @@ def draw_trade_chip(im, d, item, p, accent):
 
 
 def draw_generic(im, d, item, p, accent):
-    rng = random.Random(item.get("head", ""))
-    for k in range(8):
-        y = 360 + k * 42
-        x0 = 50 + rng.randint(0, 70)
-        x1 = 660 - rng.randint(0, 90)
-        d.line((x0, y, x1, y), fill=mix((24, 62, 79), accent, 0.12 + k * 0.04), width=3)
-    for k in range(5):
-        x = 110 + k * 110
-        h = 100 + rng.randint(0, 120)
-        d.rectangle((x, 690 - h, x + 52, 690), fill=mix((16, 51, 66), accent, 0.12 + k * 0.07), outline=(65, 108, 124), width=2)
-    d.ellipse((300, 420, 444, 564), outline=accent, width=4)
-    d.ellipse((330, 450, 414, 534), fill=(18, 59, 74), outline=GOLD, width=2)
-    _scene_label(d, "ORIGINAL ILLUSTRATION  •  LIVE NEWS", accent)
-
+    """Editorial evidence card: never draw non-data as a chart."""
+    rounded(d, (40, 325, 680, 706), 18, (7, 24, 34), outline=(72, 111, 124), width=2)
+    d.rectangle((40, 325, 50, 706), fill=accent)
+    text(d, 66, 350, "SOURCE DOSSIER", 19, "mono", accent, 580)
+    text(d, 66, 388, str(item.get("publisher") or "Verified source"), 30, "bold", WHITE, 580)
+    d.line((66, 440, 650, 440), fill=(65, 105, 120), width=2)
+    contexts = [str(c.get("text") or "") for c in item.get("context_sentences",[]) if c.get("verified") is True and c.get("text")]
+    evidence = contexts[0] if contexts else str(item.get("head") or "")
+    block(d, 66, 470, evidence, "body", 30, WHITE, 570, max_lines=4, line_gap=1.13, minsize=22)
+    text(d, 66, 655, "SOURCE CONTEXT  •  NO EVENT FOOTAGE", 18, "mono", MUTED, 570)
+    _scene_label(d, "DOCUMENTARY SOURCE CARD", accent)
 
 def draw_data_breach(im, d, item, p, accent):
     for k in range(3):

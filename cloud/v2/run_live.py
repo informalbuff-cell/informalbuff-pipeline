@@ -119,9 +119,13 @@ def parse_srt(path: Path) -> list[dict]:
     return out
 
 
+import quality_model as quality
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="out/live")
+    ap.add_argument("--quality-model", action="store_true", help="Require local Qwen editorial and visual QA")
     args = ap.parse_args()
     out = Path(args.out).resolve()
     if out.exists():
@@ -136,6 +140,11 @@ def main() -> int:
     print("[live] build live brief starting", flush=True)
     brief = live_news.build_live_brief(work / "live-brief.json")
     timings["live_news_and_verification_s"] = round(time.time() - t0, 2)
+    editorial = quality.review_with_model("editorial", brief, enabled=args.quality_model)
+    if editorial.get("passed"):
+        brief = quality.apply_editorial_order(brief, editorial)
+        brief["hook"] = f"{live_news._hook_phrase(str(brief['items'][0]['head']))}. Ten stories in one minute."
+        (work / "live-brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=2)+"\n")
     rights_summary = live_rights.validate_live_brief(brief)
     ledger = live_rights.build_live_rights_ledger(brief)
     (out / "rights-ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
@@ -173,6 +182,35 @@ def main() -> int:
     # 4. Picture + cover.
     timings["picture_s"] = round(run([sys.executable, "render_live.py"], work, env, "original code-generated picture render"), 2)
     picture = work / "Live-Picture.mp4"
+    visual = {"enabled":False,"passed":False,"score":None,"issues":[],"elapsed_seconds":0}
+    attempts = 1
+    if args.quality_model:
+        local_timing = json.loads((work / "live-timing.json").read_text())
+        timestamps = [float(a)+float(b)*0.5 for a,b in zip(local_timing["starts"][1:11],local_timing["durations"][1:11])]
+        frames = quality.sample_frames(picture, work / "live-cover.jpg", timestamps, work / "model-qa-frames")
+        visual = quality.review_with_model("visual", frames, brief, ROOT / "references" / "APPROVED-English-Thumbnail.jpg", enabled=True)
+        # Only one bounded retry: replace flagged illustrative media with original scene graphics.
+        rejected = {i["scene_rank"] for i in visual.get("issues",[]) if i["code"]=="irrelevant_media" and i["severity"]=="blocking"}
+        if 0 in rejected:
+            rejected.add(1)
+        changed = False
+        for item in brief["items"]:
+            if item["rank"] in rejected and item.get("media"):
+                item.pop("media", None)
+                item["visual_type"] = "code_generated"
+                item["visual_license"] = "original_project_generated"
+                item["visual_attribution"] = "InformalBuff original illustration; not event footage"
+                changed = True
+        if changed:
+            attempts += 1
+            (work / "live-brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=2)+"\n")
+            ledger = live_rights.build_live_rights_ledger(brief)
+            (out / "rights-ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False)+"\n")
+            timings["picture_s"] += round(run([sys.executable, "render_live.py"], work, env, "bounded model-guided picture retry"), 2)
+            frames = quality.sample_frames(picture, work / "live-cover.jpg", timestamps, work / "model-qa-frames")
+            retry = quality.review_with_model("visual", frames, brief, ROOT / "references" / "APPROVED-English-Thumbnail.jpg", enabled=True)
+            retry["elapsed_seconds"] += visual.get("elapsed_seconds",0)
+            visual = retry
     mix = work / "live-mix.wav"
     if not picture.exists() or not mix.exists():
         raise SystemExit("renderer did not produce picture or mix")
@@ -291,6 +329,12 @@ def main() -> int:
                   "visual_diversity_ok", "maps_ok", "facts_verified_ok", "media_verified_ok")
     qa["gates"] = {g: bool(qa[g]) for g in hard_gates}
     qa["passed"] = all(qa["gates"].values()) and qa["sources_verified"] == 10 and qa["stories"] == 10
+    qa["technical_passed"] = qa["passed"]
+    qa["media_sha256"] = sha256(final)
+    model_summary = quality.write_summary(out / "qa-summary-public.json", out.name, qa["technical_passed"], editorial, visual, attempts)
+    qa["release_ready"] = qa["technical_passed"] and model_summary["model"]["passed"]
+    if args.quality_model:
+        qa["passed"] = qa["release_ready"]
     (out / "render-qa.json").write_text(json.dumps(qa, indent=2) + "\n")
     timings["qa_s"] = round(time.time() - t0, 2)
     (out / "timings.json").write_text(json.dumps(timings, indent=2) + "\n")

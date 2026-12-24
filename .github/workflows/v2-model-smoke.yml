@@ -1,0 +1,30 @@
+name: v2-model-smoke
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths:
+      - cloud/v2/quality_model.py
+      - cloud/v2/model_smoke.py
+      - cloud/v2/install_quality_model.sh
+      - .github/workflows/v2-model-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  local-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install image dependency
+        run: python -m pip install pillow==11.3.0
+      - name: Fetch pinned CPU runner and model
+        run: bash cloud/v2/install_quality_model.sh "$RUNNER_TEMP/informalbuff-quality"
+      - name: Real local editorial and vision inference, synthetic input only
+        run: python cloud/v2/model_smoke.py

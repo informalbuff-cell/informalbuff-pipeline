@@ -38,10 +38,14 @@ def run(cmd, cwd, env=None, label=""):
     return time.time() - t0
 
 
+import quality_model as quality
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--from-live", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--quality-model", action="store_true", help="Require local editorial + vision quality QA")
     args = ap.parse_args()
     live = Path(args.from_live).resolve()
     out = Path(args.out).resolve()
@@ -153,6 +157,19 @@ def main() -> int:
             "rights_ok", "context_sentences_ok")
     qa["gates"] = {g: bool(qa[g]) for g in hard}
     qa["passed"] = all(qa["gates"].values()) and qa["sources_verified"] == 10 and qa["stories"] == 10
+    qa["technical_passed"] = qa["passed"]
+    qa["media_sha256"] = sha256(final)
+    editorial = quality.review_with_model("editorial", live_brief, enabled=args.quality_model)
+    visual = {"enabled":False,"passed":False,"score":None,"issues":[],"elapsed_seconds":0}
+    if args.quality_model:
+        # Match each representative frame to its actual story segment.
+        stamps = [(float(a)+float(b))*0.5 for a,b in zip(timing["segment_starts"][1:11],timing["segment_ends"][1:11])]
+        frames = quality.sample_frames(final, out / "InformalBuff-Longform-v2-cover.jpg", stamps, work / "model-qa-frames")
+        visual = quality.review_with_model("visual", frames, live_brief, None, enabled=True)
+    model_summary = quality.write_summary(out / "qa-summary-public.json", out.name, qa["technical_passed"], editorial, visual, 1)
+    qa["release_ready"] = qa["technical_passed"] and model_summary["model"]["passed"]
+    if args.quality_model:
+        qa["passed"] = qa["release_ready"]
     (out / "long-render-qa.json").write_text(json.dumps(qa, indent=2) + "\n")
     timings["qa_s"] = 0.0
     (out / "long-timings.json").write_text(json.dumps(timings, indent=2) + "\n")
