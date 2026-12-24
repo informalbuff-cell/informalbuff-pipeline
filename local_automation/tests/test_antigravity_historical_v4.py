@@ -85,3 +85,14 @@ def test_actual_entrypoint_protects_before_model_call(tmp_path):
     def no(*args,**kw):calls.append(True);raise AssertionError("must never infer")
     with pytest.raises(a.Hold,match="historical_exact_hash"):h.run_historical_stage(a.canonical(l),a.canonical(r),"generate",a.Journal(tmp_path),runner=no)
     assert not calls and not list(tmp_path.iterdir())
+
+
+def test_historical_reviewer_cap_includes_actual_corpus_and_candidate():
+    p=build(*fixture());out=valid_author()
+    # Synthetic scale-only fixture: emulate the observed ~31.5k serialized reviewer packet.
+    # This does not expand the real entrypoint: that still checks exact immutable hashes.
+    raw=a.canonical({"historical_packet":p,"candidate":out}).decode()
+    p["date_label"]+=" "+("X"*(32100-len(raw)))
+    assert 32000<len(h.prompt(p,"review",out))<38000
+    p["date_label"]+="X"*8000
+    with pytest.raises(a.Hold,match="historical_prompt_cap"):h.prompt(p,"review",out)
