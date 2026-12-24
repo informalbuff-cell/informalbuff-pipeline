@@ -1,0 +1,46 @@
+name: v2-qwen8b-offline-smoke
+on:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths:
+      - cloud/v2/model_smoke_qwen8b.py
+      - .github/workflows/v2-qwen8b-offline-smoke.yml
+permissions:
+  contents: read
+concurrency:
+  group: v2-qwen8b-offline-smoke
+  cancel-in-progress: false
+jobs:
+  official-text-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check memory and storage before fetching
+        run: |
+          free -m
+          df -h "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | tail -1 | awk '{print $4}')" -ge 7000000
+          test "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" -ge 8000000
+          python -m pip install --quiet pillow==11.3.0
+      - name: Fetch exact official model and verify both hashes
+        run: |
+          ROOT="$RUNNER_TEMP/qwen8b"
+          mkdir -p "$ROOT/runner" "$ROOT/model"
+          curl --fail --location --retry 1 --connect-timeout 20 --max-time 180 https://github.com/ggml-org/llama.cpp/releases/download/b11146/llama-b11146-bin-ubuntu-x64.tar.gz -o "$ROOT/runner.tar.gz"
+          echo "c150306eb16b5ab696f76a8bdf810c35fd98a24e82158742e6fa28f420ff8410  $ROOT/runner.tar.gz" | sha256sum -c -
+          tar -xzf "$ROOT/runner.tar.gz" -C "$ROOT/runner"
+          curl --fail --location --retry 1 --connect-timeout 20 --max-time 420 https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/6a569868d07d3bd59e8b97fb001bf8c0b254bb20/Qwen3-8B-Q4_K_M.gguf -o "$ROOT/model/Qwen3-8B-Q4_K_M.gguf"
+          echo "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785  $ROOT/model/Qwen3-8B-Q4_K_M.gguf" | sha256sum -c -
+      - name: Offline strict synthetic source-bound inference
+        run: |
+          ROOT="$RUNNER_TEMP/qwen8b"
+          SERVER="$(find "$ROOT/runner" -type f -name llama-server | head -1)"
+          test -n "$SERVER"
+          PYTHON="$(command -v python)"
+          sudo unshare --net -- bash -c 'ip link set lo up; exec "$@"' _ "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/model_smoke_qwen8b.py" "$SERVER" "$ROOT/model"
