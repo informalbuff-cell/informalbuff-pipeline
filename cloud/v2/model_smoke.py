@@ -21,7 +21,8 @@ def main():
         im.save(path)
         with q.LocalModel(Path(os.environ["INFORMALBUFF_LLAMA_SERVER"]),Path(os.environ["INFORMALBUFF_QWEN_DIR"])) as model:
             e=q.editorial_review_compact(model,brief)
+            print(json.dumps({"editorial_valid":True,"editorial_score":e["score"],"editorial_passed":e["passed"]}),flush=True)
             v=q.vision_review(model,[(1,path)],brief)
         # Genuine model outputs; do not confuse smoke response with production quality.
-        print(json.dumps({"model":q.MODEL,"editorial_valid":True,"visual_valid":True,"editorial_score":e["score"],"visual_score":v["score"],"elapsed_seconds":round(time.monotonic()-start,3),"production_validated":False}))
+        print(json.dumps({"model":q.MODEL,"editorial_valid":True,"visual_valid":True,"editorial_score":e["score"],"visual_score":v["score"],"visual_passed":v["passed"],"visual_issues":v["issues"],"schema_repairs":v["schema_repairs"],"elapsed_seconds":round(time.monotonic()-start,3),"production_validated":False}))
 if __name__=="__main__": main()

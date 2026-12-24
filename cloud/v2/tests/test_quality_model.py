@@ -8,7 +8,7 @@ import quality_model as q
 
 class FakeModel:
     def __init__(self, raw): self.raw=raw
-    def complete(self, system, payload): return self.raw
+    def complete(self, system, payload, **kwargs): return self.raw
 
 def brief():
     return {"hook":"A verified update", "items":[
@@ -39,7 +39,7 @@ def test_malformed_model_response_rejected():
 
 def test_visual_gate_real_image_payload(tmp_path):
     p=tmp_path/"frame.jpg";p.write_bytes(b"sample-frame-data")
-    model=FakeModel({"score":91,"issues":[{"code":"text_overlap","severity":"blocking","scene_rank":1}]})
+    model=FakeModel({"score":91,"issues":[{"code":"text_overlap","severity":"blocking"}]})
     result=q.vision_review(model,[(1,p)],brief())
     assert not result["passed"]
 
@@ -80,3 +80,20 @@ def test_compact_per_story_ranking_and_hard_rejection():
     verdict=q.editorial_review_compact(Compact([{"supported":False,"importance":90},{"supported":True,"importance":93}]),doc)
     assert not verdict["passed"] and verdict["issues"][0]["code"]=="source_mismatch"
     with pytest.raises(ValueError): q.editorial_review_compact(Compact([{"supported":"true","importance":90}]),doc)
+
+def test_vision_schema_binds_rank_and_one_repair(tmp_path):
+    p=tmp_path/"frame.jpg";p.write_bytes(b"synthetic")
+    class Repairs:
+        def __init__(self): self.calls=0
+        def complete(self,system,payload,**kwargs):
+            self.calls+=1
+            assert kwargs["schema"]["additionalProperties"] is False
+            if self.calls==1: return {"score":90,"issues":[{"code":"unknown", "severity":"warning"}]}
+            return {"score":88,"issues":[{"code":"text_overlap","severity":"blocking"}]}
+    m=Repairs()
+    result=q.vision_review(m,[(1,p)],brief())
+    assert m.calls==2 and result["schema_repairs"]==1 and not result["passed"]
+    assert result["issues"][0]["scene_rank"]==1
+    class Invalid:
+        def complete(self,*args,**kwargs): return {"score":90,"issues":[{"code":"unknown","severity":"warning"}]}
+    with pytest.raises(ValueError):q.vision_review(Invalid(),[(1,p)],brief())

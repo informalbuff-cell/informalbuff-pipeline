@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live-news Kokoro af_heart narration + original score + captions."""
+"""Live-news Kokoro af_heart narration + existing approved soundtrack + captions."""
 from __future__ import annotations
 
 import json
@@ -9,6 +9,7 @@ import pathlib
 import numpy as np
 
 import voice_runtime as vr
+from approved_audio import approved_music, MUSIC_SHA256
 
 P = pathlib.Path(__file__).resolve().parent
 SR = vr.SR
@@ -53,48 +54,7 @@ def main() -> None:
         x = round((st + offset) * SR)
         v[x:x + len(a)] += a
 
-    # Original clean tonal score, 112 BPM: warm sub-bass, soft pulse,
-    # left/right mallet and gentle chord movement. No sampled or copyrighted music.
-    music = np.zeros((N, 2), np.float64)
-    beat = 60 / 112
-    chords = [[38, 57, 62, 65, 69], [34, 53, 58, 62, 65], [41, 57, 60, 65, 69], [36, 55, 60, 64, 67]]
-
-    def hz(m):
-        return 440 * 2 ** ((m - 69) / 12)
-
-    def add(pos, length, kind, note, amp, pan=0):
-        a = round(pos * SR)
-        count = min(round(length * SR), N - a)
-        if a < 0 or count <= 0:
-            return
-        z = np.arange(count) / SR
-        f = hz(note)
-        taper = np.clip((length - z) / 0.15, 0, 1)
-        if kind == "pad":
-            sig = (np.sin(2 * np.pi * f * z) + 0.28 * np.sin(2 * np.pi * f * 1.002 * z + 0.4) + 0.19 * np.sin(2 * np.pi * 2 * f * z)) * (1 - np.exp(-z * 7)) * taper
-        elif kind == "pluck":
-            sig = (np.sin(2 * np.pi * f * z) + 0.20 * np.sin(2 * np.pi * 2 * f * z) * np.exp(-z * 4) + 0.08 * np.sin(2 * np.pi * 3 * f * z)) * (1 - np.exp(-z * 90)) * np.exp(-z * 4.8) * taper
-        elif kind == "bass":
-            sig = (np.sin(2 * np.pi * f * z) + 0.14 * np.sin(2 * np.pi * 2 * f * z)) * (1 - np.exp(-z * 36)) * np.exp(-z * 2.6) * taper
-        elif kind == "kick":
-            sig = np.sin(2 * np.pi * (48 * z + 30 * (1 - np.exp(-z * 28)) / 28)) * np.exp(-z * 14) * (1 - np.exp(-z * 160)) * taper
-        else:
-            sig = (np.sin(2 * np.pi * f * z) + 0.25 * np.sin(2 * np.pi * 1.5 * f * z)) * np.exp(-z * 12) * (1 - np.exp(-z * 130)) * taper
-        music[a:a + count, 0] += sig * amp * (1 - pan * 0.33)
-        music[a:a + count, 1] += sig * amp * (1 + pan * 0.33)
-
-    for bar in range(math.ceil(now / (beat * 4))):
-        st = bar * beat * 4
-        c = chords[bar % 4]
-        for j, n in enumerate(c[1:]):
-            add(st, beat * 4 + 0.3, "pad", n, 0.022, (-1) ** j * 0.7)
-        for j in range(4):
-            add(st + j * beat, beat * 0.88, "bass", c[0], 0.07)
-            add(st + j * beat, 0.24, "kick", 33, 0.07 if j % 2 == 0 else 0.045)
-            if j % 2 == 1:
-                add(st + j * beat, 0.18, "tom", 49, 0.022, 0.25)
-        for j, ix in enumerate([1, 2, 3, 2, 4, 3, 2, 3]):
-            add(st + j * beat / 2, beat * 1.2, "pluck", c[ix] + 12, 0.035, (-1) ** j * 0.65)
+    music = approved_music(N, SR)
 
     z = np.arange(N) / SR
     music *= np.clip(z / 0.19, 0, 1)[:, None] * np.clip((now - z) / 0.65, 0, 1)[:, None]
@@ -125,7 +85,8 @@ def main() -> None:
         "speed": 0.86,
         "maxdur_forced": False,
         "natural_pacing": True,
-        "music": "Original clean tonal score, 112 BPM; no sampled/copyrighted music",
+        "music": "Existing owner-approved soundtrack, trimmed or repeated; no newly generated score",
+        "music_source_sha256": MUSIC_SHA256,
     }
     (P / "live-timing.json").write_text(json.dumps(timing, indent=2))
     (P / "Captions.srt").write_text(

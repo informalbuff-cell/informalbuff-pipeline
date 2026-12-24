@@ -73,18 +73,19 @@ def main() -> int:
         p = model_dir / name
         if not p.exists() or sha256(p) != expected:
             raise SystemExit(f"model check failed: {name}")
-    for name in ("audio_long.py", "render_long.py", "render_live.py"):
+    for name in ("audio_long.py", "render_long.py", "render_live.py", "approved_audio.py"):
         shutil.copy2(ROOT / name, work / name)
     shutil.copy2(APPROVED / "voice_runtime.py", work / "voice_runtime.py")
     env = os.environ.copy()
     env.update({
         "KOKORO_MODEL_DIR": str(model_dir),
+        "INFORMALBUFF_APPROVED_MUSIC_PATH": str(ROOT / "assets" / "approved-music.wav"),
         "V2_FONT_ROOT": str(FONTS) + "/",
         "V2_MAP_DATA": str(ROOT / "assets" / "ne_110m_admin_0_countries.geojson"),
         "PYTHONPATH": str(work),
     })
     timings = {}
-    timings["audio_s"] = round(run([sys.executable, "audio_long.py"], work, env, "long Kokoro narration + score"), 2)
+    timings["audio_s"] = round(run([sys.executable, "audio_long.py"], work, env, "long Kokoro narration + approved existing soundtrack"), 2)
     timings["picture_s"] = round(run([sys.executable, "render_long.py"], work, env, "16:9 long-form picture"), 2)
     picture = work / "Long-Picture.mp4"
     mix = work / "long-mix.wav"

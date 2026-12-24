@@ -168,17 +168,18 @@ def main() -> int:
             raise SystemExit(f"model checksum mismatch {name}: {got}")
     print("[live] Kokoro model hashes verified", flush=True)
 
-    for name in ("audio_live.py", "render_live.py"):
+    for name in ("audio_live.py", "render_live.py", "approved_audio.py"):
         shutil.copy2(ROOT / name, work / name)
     shutil.copy2(APPROVED / "voice_runtime.py", work / "voice_runtime.py")
     env = os.environ.copy()
     env["KOKORO_MODEL_DIR"] = str(model_dir)
+    env["INFORMALBUFF_APPROVED_MUSIC_PATH"] = str(ROOT / "assets" / "approved-music.wav")
     env["V2_FONT_ROOT"] = str(FONTS) + "/"
     env["V2_MAP_DATA"] = str(ROOT / "assets" / "ne_110m_admin_0_countries.geojson")
     env["PYTHONPATH"] = str(work)
 
     # 3. Audio + captions.
-    timings["audio_s"] = round(run([sys.executable, "audio_live.py"], work, env, "Kokoro af_heart live narration + score"), 2)
+    timings["audio_s"] = round(run([sys.executable, "audio_live.py"], work, env, "Kokoro af_heart narration + approved existing soundtrack"), 2)
     # 4. Picture + cover.
     timings["picture_s"] = round(run([sys.executable, "render_live.py"], work, env, "original code-generated picture render"), 2)
     picture = work / "Live-Picture.mp4"
@@ -318,7 +319,8 @@ def main() -> int:
         },
         "publisher_media_used": False,
         "voice": "Kokoro af_heart",
-        "music": "original clean tonal score",
+        "music": timing.get("music"),
+        "music_source_sha256": timing.get("music_source_sha256"),
         "not_published": True,
         "publishing_disabled": True,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

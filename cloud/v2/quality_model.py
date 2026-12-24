@@ -81,10 +81,12 @@ class LocalModel:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
-    def complete(self, system: str, payload: list[dict], max_tokens: int = 128) -> dict:
+    def complete(self, system: str, payload: list[dict], max_tokens: int = 128, schema: dict | None = None) -> dict:
         body = {"model": MODEL, "messages": [{"role":"system","content":system},
                 {"role":"user","content":payload}], "temperature":0.0, "max_tokens":max(16,min(256,max_tokens)),
                 "chat_template_kwargs":{"enable_thinking":False}, "response_format":{"type":"json_object"}}
+        if schema is not None:
+            body["response_format"]["schema"] = schema
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}/v1/chat/completions",
               data=json.dumps(body).encode(), headers={"Content-Type":"application/json"})
         remaining = self.deadline-time.monotonic()
@@ -209,28 +211,54 @@ def sample_frames(video: Path, cover: Path, timestamps: list[float], sample_dir:
         frames.append((rank,dest))
     return frames
 
+def vision_schema(allowed: set[str]) -> dict:
+    return {"type":"object","additionalProperties":False,"required":["score","issues"],
+        "properties":{"score":{"type":"integer","minimum":0,"maximum":100},
+        "issues":{"type":"array","maxItems":3,"items":{"type":"object","additionalProperties":False,
+            "required":["code","severity"],"properties":{"code":{"type":"string","enum":sorted(allowed)},
+            "severity":{"type":"string","enum":["warning","blocking"]}}}}}}
+
+def validate_frame_review(raw: dict, allowed: set[str], rank: int) -> dict:
+    # The frame rank comes from trusted pipeline metadata, not from model text.
+    if not isinstance(raw,dict) or set(raw)!={"score","issues"} or not isinstance(raw["issues"],list) or len(raw["issues"])>3:
+        raise ValueError("invalid visual object")
+    normalized=[]
+    for item in raw["issues"]:
+        if not isinstance(item,dict) or set(item)!={"code","severity"}:
+            raise ValueError("invalid visual issue")
+        normalized.append(dict(item,scene_rank=rank))
+    return validate_review({"score":raw["score"],"issues":normalized},allowed,{rank})
+
 def vision_review(model, frames: list[tuple[int,Path]], brief: dict, reference: Path|None = None) -> dict:
     issues, scores = [], []
     allowed = VISUAL_CODES | {"fact_mismatch"}
+    schema=vision_schema(allowed)
     by_rank = {i["rank"]:i for i in brief["items"]}
     system = ("News design QA. Evaluate visible evidence, don't infer hidden facts from images. "
               "Check text overlaps/clipping, meaningful scene (not random map/chart), headline and photo relevance, "
               "clean hierarchy and readable labels. Distinguish illustration from actual event. "
-              "Return JSON only: score integer 0..100 and up to 3 issues [{code, severity, scene_rank}], "
-              "code must be one of "+", ".join(sorted(allowed))+". severity warning or blocking.")
+              'Return JSON only: {"score": integer 0..100, "issues": [{"code": enum, "severity":"warning" or "blocking"}]}. '
+              "Up to three issues. Code must be one of "+", ".join(sorted(allowed))+". Use an empty issues array if no visible problem.")
+    repairs=0
     for rank,frame in frames:
         info = by_rank.get(rank,{})
         payload = [{"type":"text","text":json.dumps({"scene_rank":rank,"title":info.get("head",brief.get("hook","")),"expected_scene":info.get("visual_scene"),"reference_note":"If present, first image is approved cover; second is candidate."})}]
         if rank==0 and reference and reference.is_file():
             payload.append(image_payload(reference))
         payload.append(image_payload(frame))
-        raw=model.complete(system,payload)
-        checked=validate_review(raw,allowed,{rank})
-        if any(i["scene_rank"] not in {rank,0} for i in checked["issues"]): raise ValueError("scene mismatch")
+        raw=model.complete(system,payload,max_tokens=128,schema=schema)
+        try:
+            checked=validate_frame_review(raw,allowed,rank)
+        except ValueError:
+            # One repair per stage total, not an unbounded loop. Never accept unknown labels.
+            if repairs>=1: raise
+            repairs+=1
+            raw=model.complete(system+" Prior answer had invalid schema. Return precisely the two allowed fields, matching enums; do not output scene rank.",payload,max_tokens=128,schema=schema)
+            checked=validate_frame_review(raw,allowed,rank)
         scores.append(checked["score"])
         issues.extend(checked["issues"])
     avg=round(sum(scores)/len(scores)) if scores else 0
-    return {"score":avg,"issues":issues,"passed":bool(scores) and min(scores)>=72 and avg>=82 and not any(i["severity"]=="blocking" for i in issues)}
+    return {"score":avg,"issues":issues,"schema_repairs":repairs,"passed":bool(scores) and min(scores)>=72 and avg>=82 and not any(i["severity"]=="blocking" for i in issues)}
 
 def review_with_model(stage: str, *args, enabled: bool) -> dict:
     if not enabled:

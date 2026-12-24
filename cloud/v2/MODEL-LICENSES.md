@@ -16,8 +16,7 @@
 - **Natural Earth maps** — `cloud/v2/assets/ne_110m_admin_0_countries.geojson`,
   Natural Earth 1:110m Admin 0 Countries, public domain (naturalearthdata.com).
   Used only for animated schematic country highlights; recorded in the live rights ledger.
-- **Music** — original clean tonal score generated in code; no paid or copyrighted
-  music used.
+- **Music** — existing owner-approved `assets/approved-music.wav` (project-owned tonal soundtrack, SHA-256 f63957b6b7c5cd5e10bdf69bef672bf1b0a87586b800b7beca088851fbe5e14c). Reused only through trimming/repetition and level/fade edits; no new score synthesis.
 
 The approved hash file is `references/english-model-sha256.txt`. The downloaded
 model fails closed on mismatch; do not substitute another model.
