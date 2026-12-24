@@ -44,11 +44,12 @@ def numeric_tokens(s):
     # Conservative lexical guard only; semantic reviewer and original source QA remain required.
     # Explicit digit and small-number words plus magnitude/unit in the next token.
     tok=re.findall(r"[0-9][0-9,]*(?:\.[0-9]+)?|[a-z]+|%",s.casefold());out=set()
-    units={"month","months","year","years","day","days","hour","hours","minute","minutes","million","billion","trillion","thousand","percent","credits","dollars","rupees","km","kilometres","kilometers","desks","vehicles","semis","loops","%"}
+    units={"month","months","year","years","day","days","hour","hours","minute","minutes","million","billion","trillion","thousand","percent","credits","dollars","rupees","km","kilometres","kilometers","desks","vehicles","semis","loops","%","bn","mn"}
     for i,w in enumerate(tok):
         if re.fullmatch(r"[0-9][0-9,]*(?:\.[0-9]+)?",w) or w in NUMWORDS:
             number=NUMWORDS.get(w,w).replace(",","")
             unit=tok[i+1] if i+1<len(tok) and tok[i+1] in units else ""
+            unit={"bn":"billion","mn":"million"}.get(unit,unit)
             if unit in ("million","billion","trillion","thousand") and i+2<len(tok) and tok[i+2] in units:unit+=" "+tok[i+2]
             unit={"months":"month","years":"year","days":"day","hours":"hour","minutes":"minute"}.get(unit,unit)
             out.add((number,unit))
@@ -127,8 +128,8 @@ def usage(v):
     return v
 class Stream:
     """Only observed exact no-action event sequence accepted; unknown or attempted tool holds."""
-    def __init__(self,schema,cwd,prior_hashes=()):
-        self.schema=schema;self.cwd=str(Path(cwd).resolve());self.prior=set(prior_hashes);self.cid=None;self.i=0;self.agent_text=None;self.result=None
+    def __init__(self,schema,cwd,prior_hashes=(),*,response_cap=8000):
+        self.response_cap=response_cap;self.schema=schema;self.cwd=str(Path(cwd).resolve());self.prior=set(prior_hashes);self.cid=None;self.i=0;self.agent_text=None;self.result=None
     def feed(self,line):
         if not clean_text(line,MAX_STDOUT):hold("stream_line")
         e=strict_json(line)
@@ -149,7 +150,7 @@ class Stream:
             elif expect=="finish":keys|={"duration_seconds"}
             if not exact(v,keys) or v["conversation_id"]!=self.cid or v["step_index"]!=self.i-1 or v["state"]!="DONE":hold("unexpected_step")
             if expect=="agent_response":
-                if not clean_text(v["text_delta"],8000):hold("response_text")
+                if not clean_text(v["text_delta"],self.response_cap):hold("response_text")
                 usage(v["usage"]);self.agent_text=v["text_delta"]
             self.i+=1;return
         if kind=="result":
@@ -195,17 +196,19 @@ class Journal:
 def receipt_key(stage,packet_hash,candidate=None):
     return digest({"policy":POLICY,"model":MODEL,"stage":stage,"packet":packet_hash,"candidate":digest(candidate) if candidate is not None else None})
 
-def _run_cli(prompt,schema,cwd,prior=()):
+def _run_cli(prompt,schema,cwd,prior=(),*,historical=False):
     """Incremental stream: terminate immediately if any unexpected event/action appears."""
-    args=["agy","--model",MODEL,"--mode","plan","--sandbox","--disable-slash-commands","--output-format","stream-json","--json-schema",json.dumps(schema,separators=(",",":")),"--print-timeout","90s","-p",prompt]
-    start=time.monotonic();stream=Stream(schema,cwd,prior)
+    timeout=195 if historical else TIMEOUT
+    response_cap=32000 if historical else 8000
+    args=["agy","--model",MODEL,"--mode","plan","--sandbox","--disable-slash-commands","--output-format","stream-json","--json-schema",json.dumps(schema,separators=(",",":")),"--print-timeout","180s" if historical else "90s","-p",prompt]
+    start=time.monotonic();stream=Stream(schema,cwd,prior,response_cap=response_cap)
     p=subprocess.Popen(args,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     sel=selectors.DefaultSelector()
     for f,key in ((p.stdout,"stdout"),(p.stderr,"stderr")):sel.register(f,selectors.EVENT_READ,key)
     pending=b"";stderr=b"";count=0
     try:
         while sel.get_map():
-            remain=TIMEOUT-(time.monotonic()-start)
+            remain=timeout-(time.monotonic()-start)
             if remain<=0:hold("cli_timeout")
             for key,_ in sel.select(min(remain,1.0)):
                 data=os.read(key.fileobj.fileno(),8192)
@@ -222,7 +225,7 @@ def _run_cli(prompt,schema,cwd,prior=()):
                         if not l:hold("empty_stream_event")
                         stream.feed(l.decode("utf-8","strict"))
         if pending:stream.feed(pending.decode("utf-8","strict"))
-        rc=p.wait(timeout=max(1,TIMEOUT-(time.monotonic()-start)))
+        rc=p.wait(timeout=max(1,timeout-(time.monotonic()-start)))
         result=stream.finish(rc,stderr.decode("utf-8","strict"))
         return result,round(time.monotonic()-start,3)
     except (UnicodeError,subprocess.TimeoutExpired):hold("stream_encoding_or_timeout")
