@@ -1,0 +1,8 @@
+{
+  "request_id": "structured-atom-native-8b-synthetic-20261224-1348",
+  "synthetic_only": true,
+  "source_api_disabled": true,
+  "media_disabled": true,
+  "publishing_disabled": true,
+  "scope": "one actual pinned offline native JSON schema and independent source atom smoke"
+}
