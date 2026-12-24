@@ -1,0 +1,14 @@
+{
+  "request_id": "one-autonomous-same-source-review-20261224-1403",
+  "autonomous_input": true,
+  "manual_curated": false,
+  "source_collection_once": true,
+  "max_confirmed_free_requests": 120,
+  "minimum_free_reserve": 1000,
+  "recipient_spki_sha256": "632c23b7189c374d22245dbfab2158923803017a58c9c81c7280c3cc522cb73e",
+  "narration_only": true,
+  "publication_disabled": true,
+  "plaintext_artifacts_disabled": true,
+  "review_only": true,
+  "scope": "single integrated actual proof, source atoms and narration must pass before render; only if soundtrack is sole held gate may encrypt private review media"
+}
