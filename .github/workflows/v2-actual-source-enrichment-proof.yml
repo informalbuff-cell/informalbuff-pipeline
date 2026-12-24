@@ -1,0 +1,68 @@
+name: v2-actual-source-enrichment-proof
+on:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths: [cloud/v2/qa_requests/source-enrichment-proof-once.json]
+permissions:
+  contents: read
+concurrency:
+  group: v2-actual-source-enrichment-proof
+  cancel-in-progress: false
+jobs:
+  verified-facts-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check capacity and dependencies
+        run: |
+          free -m
+          df -h "$RUNNER_TEMP"
+          test "$(df -Pk "$RUNNER_TEMP" | tail -1 | awk '{print $4}')" -ge 7000000
+          test "$(awk '/MemAvailable/{print $2}' /proc/meminfo)" -ge 8000000
+          python -m pip install --quiet pillow==11.3.0
+          umask 077
+          mkdir -p "$RUNNER_TEMP/enrichment-proof"
+      - name: Collect permitted fresh source excerpts privately and quota safely
+        env:
+          FREENEWSAPI_KEY: ${{ secrets.FREENEWSAPI_KEY }}
+        run: |
+          ROOT="$RUNNER_TEMP/enrichment-proof"
+          umask 077
+          set +e
+          python cloud/v2/source_enrichment_proof.py collect "$ROOT/registry.json" --summary "$ROOT/collect-summary.json" > "$ROOT/collect-private.log" 2>&1
+          RESULT=$?
+          if [ -f "$ROOT/collect-summary.json" ]; then cat "$ROOT/collect-summary.json"; else echo '{"hold":"collection_summary_unavailable"}'; fi
+          rm -f "$ROOT/collect-private.log"
+          exit "$RESULT"
+      - name: Fetch exact official 8B and verify hashes
+        run: |
+          ROOT="$RUNNER_TEMP/enrichment-proof"
+          mkdir -p "$ROOT/runner" "$ROOT/model"
+          curl --fail --location --retry 1 --connect-timeout 20 --max-time 180 https://github.com/ggml-org/llama.cpp/releases/download/b11146/llama-b11146-bin-ubuntu-x64.tar.gz -o "$ROOT/runner.tar.gz"
+          echo "c150306eb16b5ab696f76a8bdf810c35fd98a24e82158742e6fa28f420ff8410  $ROOT/runner.tar.gz" | sha256sum -c -
+          tar -xzf "$ROOT/runner.tar.gz" -C "$ROOT/runner"
+          curl --fail --location --retry 1 --connect-timeout 20 --max-time 420 https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/6a569868d07d3bd59e8b97fb001bf8c0b254bb20/Qwen3-8B-Q4_K_M.gguf -o "$ROOT/model/Qwen3-8B-Q4_K_M.gguf"
+          echo "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785  $ROOT/model/Qwen3-8B-Q4_K_M.gguf" | sha256sum -c -
+      - name: Offline actual source identity and atom-capacity proof
+        run: |
+          ROOT="$RUNNER_TEMP/enrichment-proof"
+          SERVER="$(find "$ROOT/runner" -type f -name llama-server | head -1)"
+          test -n "$SERVER"
+          PYTHON="$(command -v python)"
+          umask 077
+          set +e
+          sudo unshare --net -- bash -c 'ip link set lo up; exec "$@"' _ "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/source_enrichment_proof.py" prove "$ROOT/registry.json" --runner "$SERVER" --model-dir "$ROOT/model" --summary "$ROOT/proof-summary.json" > "$ROOT/proof-private.log" 2>&1
+          RESULT=$?
+          if [ -f "$ROOT/proof-summary.json" ]; then cat "$ROOT/proof-summary.json"; else echo '{"hold":"proof_summary_unavailable"}'; fi
+          rm -f "$ROOT/proof-private.log"
+          exit "$RESULT"
+      - name: Always remove all ephemeral source and model files
+        if: always()
+        run: |
+          sudo rm -rf "$RUNNER_TEMP/enrichment-proof"
