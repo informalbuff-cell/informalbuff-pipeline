@@ -219,7 +219,7 @@ def test_batch_editor_rejects_low_value_before_long_summary(monkeypatch):
         return {"passed":False,"summaries":{},"rejection_counts":{"length":1}}
     monkeypatch.setattr(q,"paraphrase_long",paraphrase)
     counts={}
-    assert q.select_approved_candidates(Model(),[item(1,"A","weather"),item(2,"B","health")],counts)==[]
+    assert q.select_approved_candidates(Model(),[item(1,"A","weather"),item(2,"B","health")],counts,target=1)==[]
     assert calls==[1] and counts["editorial_rejected"]==1 and counts["paraphrase_length"]==1
 
 def test_batch_missing_rank_falls_back_to_individual_guard():
@@ -231,3 +231,38 @@ def test_batch_missing_rank_falls_back_to_individual_guard():
     counts={}
     assert q.batch_screen_candidates(Model(),[item],counts)==[]
     assert counts["batch_schema_fallback"]==1 and counts["editorial_rejected"]==1
+
+def test_diverse_set_planner_resolves_greedy_publisher_trap():
+    def candidate(rank,score,category,scene,publisher):
+        return (score,{"rank":rank,"category":category,"visual_scene":scene,"publisher":publisher})
+    pool=[candidate(1,99,"A","one","X"),candidate(2,90,"A","one","Y"),
+          candidate(3,85,"B","two","P"),candidate(4,80,"C","three","Q"),
+          candidate(5,75,"D","four","X")]
+    plan=q.plan_diverse_candidates(pool,target=4)
+    assert {i["rank"] for _,i in plan}=={2,3,4,5}
+
+def test_failed_summary_replans_and_replaces_without_consuming_quota(monkeypatch):
+    def candidate(rank,score,category,scene,publisher):
+        return (score,{"rank":rank,"category":category,"visual_scene":scene,"publisher":publisher,"context_sentences":[]})
+    pool=[candidate(1,99,"A","one","X"),candidate(2,95,"B","two","P"),
+          candidate(3,90,"C","three","Q"),candidate(4,85,"D","four","R"),
+          candidate(5,84,"A","one","Y")]
+    monkeypatch.setattr(q,"batch_screen_candidates",lambda model,items,counts:list(pool))
+    calls=[]
+    def paraphrase(model,brief,min_words):
+        rank=brief["items"][0]["rank"];calls.append(rank)
+        return {"passed":rank!=1,"summaries":{rank:"verified summary"} if rank!=1 else {},"rejection_counts":{}}
+    monkeypatch.setattr(q,"paraphrase_long",paraphrase)
+    counts={}
+    result=q.select_approved_candidates(None,[],counts,target=4)
+    assert {i["rank"] for i in result}=={2,3,4,5}
+    assert len(calls)==len(set(calls))==5 and counts["accepted"]==4 and counts["paraphrase_rejected"]==1
+
+def test_structured_summary_rejects_repeat_and_short_text():
+    item={"rank":1,"head":"City flood warning","verification":{"verified":True},"publisher":"Synthetic","context_sentences":[{"verified":True,"text":"The local agency warned residents about the rising river after heavy rainfall. Officials asked people near low-lying areas to follow updates and avoid roads covered by water. The forecast includes more rain and emergency responders are monitoring the situation. The city published its warning on the municipal website. Residents can check official information before traveling. Local officials said authorities would continue reviewing conditions throughout the day."}]}
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            assert "sentences" in schema["required"]
+            return {"sentences":["Residents should follow official information about the river and avoid flooded roads."]*5}
+    result=q.paraphrase_long(Model(),{"items":[item]},min_words=62)
+    assert not result["passed"] and result["rejection_counts"]["repeated_sentence"]==2

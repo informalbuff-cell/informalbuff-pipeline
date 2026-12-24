@@ -627,6 +627,7 @@ def build_live_brief(out_path: Path, accept=None,batch_accept=None) -> dict:
             "topics": list(LIVE_TOPICS),
             "max_age_hours": MAX_AGE_HOURS,
             "max_per_topic": MAX_PER_TOPIC,
+            "quality_category_basis": "verified scene-derived category, not feed query tag" if batch_accept else "feed topic",
             "max_per_publisher": MAX_PER_PUBLISHER,
             "source_verification": "article URL fetched; title/incipit token match required",
             "visuals": "original code-generated story scenes, Natural Earth public-domain maps where applicable; publisher media ignored",

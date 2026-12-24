@@ -324,7 +324,7 @@ def main() -> int:
         "media_license_list": sorted({str((i.get("media") or {}).get("license") or "") for i in media_items}),
         "visual_scenes": scenes,
         "visual_scene_count": len(set(scenes)),
-        "visual_diversity_ok": len(set(scenes)) >= 4,
+        "visual_diversity_ok": len(set(scenes)) >= 4 and (not args.quality_model or (scenes[0]!="generic" and scenes.count("generic")<=2 and max(scenes.count(x) for x in set(scenes))<=3)),
         "map_scenes": [i["visual_scene"] for i in map_items],
         "maps_ok": bool(map_data_ok) if map_items else True,
         "map_data": ledger.get("map_data"),
