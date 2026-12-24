@@ -1,0 +1,14 @@
+name: InformalBuff Growth Analytics self-test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic unit and CLI tests only
+        run: python3 -m unittest discover -s growth_analytics -p 'test_*.py' -v
+

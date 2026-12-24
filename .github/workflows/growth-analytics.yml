@@ -1,0 +1,24 @@
+name: growth-analytics-synthetic
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths:
+      - 'growth_analytics/**'
+      - '.github/workflows/growth-analytics.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Independent Growth Analytics tests (synthetic only)
+        run: PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s growth_analytics -p 'test_*.py' -v
+      - name: Confirm live collector is disabled by default
+        run: python growth_analytics/buffer_collector.py
+# No Buffer requests, secret injection, artifacts, schedules or production dependencies.

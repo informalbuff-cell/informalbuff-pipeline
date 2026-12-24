@@ -1,0 +1,36 @@
+{
+  "as_of": "2026-12-24T12:00:00+00:00",
+  "sources": [
+    {
+      "source": "SYNTHETIC Buffer fixture (not live data)",
+      "status": "zero_match",
+      "observed_at": "2026-12-24T11:00:00+00:00",
+      "window_start": "2026-12-17T11:00:00+00:00",
+      "window_end": "2026-12-24T11:00:00+00:00",
+      "matched_rows": 0,
+      "fresh_metrics": false,
+      "stale": false
+    }
+  ],
+  "comparisons": [],
+  "competitor_observations": [],
+  "recommendations": [
+    {
+      "priority": "P0",
+      "action": "Collect an authorized, timestamped export from each connected platform; verify publication count, post-level views, reach and retention availability. No performance trend is established."
+    },
+    {
+      "priority": "P0",
+      "action": "Check channel/date filters and connected account coverage; zero matched posts is a connector result, not zero reach, zero engagement or proof of no publishing."
+    },
+    {
+      "priority": "P1",
+      "action": "Run a labeled editorial test: compare two hook variants within the same platform, format and 24-hour measurement window. Collect at least three examples per arm; do not alter the publishing pipeline automatically."
+    },
+    {
+      "priority": "P2",
+      "action": "Test one story-specific visual treatment at a time; keep topic, length and publication slot comparable. Request editorial approval before making production changes."
+    }
+  ],
+  "scope": "advisory only; no publishing, production changes or private report sharing"
+}

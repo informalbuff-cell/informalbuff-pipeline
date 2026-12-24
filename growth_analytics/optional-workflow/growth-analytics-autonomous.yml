@@ -1,0 +1,41 @@
+# Candidate only. Keep this outside .github/workflows/ until approved.
+name: InformalBuff Growth Analytics independent
+on:
+  workflow_dispatch:
+  # After successful personal-API scope check, privacy review and owner approval:
+  # schedule:
+  #   - cron: "30 4 * * *"  # 10:00 IST, daily (Buffer refreshes once daily)
+permissions:
+  contents: read
+concurrency:
+  group: growth-analytics
+  cancel-in-progress: false
+jobs:
+  synthetic-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s growth_analytics -p 'test_*.py' -v
+  independent-readonly:
+    needs: synthetic-test
+    # No live API call on manual/default run. Separate gate plus explicit schedule.
+    if: github.event_name == 'schedule' && vars.GROWTH_ANALYTICS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read-only autonomous analytics (never upload private report)
+        env:
+          GROWTH_BUFFER_API_KEY: ${{ secrets.GROWTH_BUFFER_API_KEY }}
+          BUFFER_API_KEY: ${{ vars.GROWTH_USE_EXISTING_BUFFER_KEY == 'true' && secrets.BUFFER_API_KEY || '' }}
+          ALLOW_EXISTING: ${{ vars.GROWTH_USE_EXISTING_BUFFER_KEY }}
+        run: |
+          set +x
+          if [ "$ALLOW_EXISTING" = "true" ]; then
+            python3 growth_analytics/buffer_collector.py --live-read --allow-existing-key
+          else
+            python3 growth_analytics/buffer_collector.py --live-read
+          fi
+# No artifacts, commits, log metrics, report publishing, or production dependencies.
+
