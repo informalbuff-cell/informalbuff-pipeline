@@ -1,0 +1,39 @@
+name: growth-buffer-scope-once
+on:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths:
+      - 'growth_analytics/qa_requests/buffer-insights-20261224-once.txt'
+permissions:
+  contents: read
+concurrency:
+  group: growth-buffer-scope-once-20261224
+  cancel-in-progress: false
+jobs:
+  readonly-once:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/informalbuff-2.0' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check one-time request is newly added
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          marker=growth_analytics/qa_requests/buffer-insights-20261224-once.txt
+          test "$(cat "$marker")" = "ONE_PRIVATE_READ_ONLY_BUFFER_INSIGHTS_SCOPE_CHECK_20261224"
+          if git cat-file -e "${BEFORE}:$marker" 2>/dev/null; then exit 1; fi
+          test "$(git diff --diff-filter=A --name-only "$BEFORE" HEAD -- "$marker")" = "$marker"
+      - name: Test bounded scope checker without network
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s growth_analytics -p 'test_buffer_scope_probe.py' -v
+      - name: Read-only analytics coverage check
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+        run: |
+          set +x
+          PYTHONDONTWRITEBYTECODE=1 python3 growth_analytics/buffer_scope_probe.py
+# No schedule, manual rerun, upload, mutation, logs containing analytics or artifacts.
