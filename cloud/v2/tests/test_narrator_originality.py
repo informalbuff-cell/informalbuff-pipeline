@@ -30,7 +30,7 @@ def test_targeted_copy_repair_preserves_already_passing_group():
                     return {"sentences":[{"group":1,"sentence":fresh(1,data[0]["target_words"])},{"group":2,"sentence":copied}]}
                 assert ids==[2]
                 assert data[0]["previous_failed_sentence"]==copied and data[0]["avoid_sequences"]
-                assert all("roles" in x for x in data[0]["facts"])
+                assert all("semantic_fields" in x for x in data[0]["facts"])
                 return {"sentences":[{"group":2,"sentence":fresh(2,data[0]["target_words"])}]}
             if "roles" in schema["required"]:
                 roles={k:[] for k in a.SLOT_ROLES};roles["actor"]=["Distinct","actor",data["atom_id"]];roles["action"]=["Separate","verified","action"]
@@ -95,3 +95,21 @@ def test_native_role_arrays_reject_packed_words_overflow_and_empty_roles():
     with pytest.raises(a.NarrationHold,match="slot_schema"):a.validated_roles(raw,"atom0")
     roles["actor"]=[]
     with pytest.raises(a.NarrationHold,match="slot_role_coverage"):a.validated_roles(raw,"atom0")
+
+def test_nonprose_role_packet_reorders_copying_canonical_values_without_changing_fact():
+    claim="The Larkhaven council approved a six month electric ferry trial"
+    roles={"actor":"The Larkhaven council","action":"approved","object":"a six month electric ferry trial"}
+    assert q._word_ngrams(" ".join(roles.values()),8)&q._word_ngrams(claim,8)
+    cards=a.ordered_fact_cards({"x":roles},["x"],{"x":{"claim":claim}},claim)
+    fields=cards[0]["semantic_fields"]
+    assert {x["role"]:x["value"] for x in fields}==roles
+    assert [x["role"] for x in fields]!=list(roles)
+    assert not q._word_ngrams(" ".join(x["value"] for x in fields),8)&q._word_ngrams(claim,8)
+
+def test_role_packet_exact_number_unit_reordering_not_numeric_rewriting():
+    claim="The council allocated 4 million credits to the pilot"
+    roles={"actor":"The council","action":"allocated","details":"4 million credits","object":"to the pilot"}
+    cards=a.ordered_fact_cards({"x":roles},["x"],{"x":{"claim":claim}},claim)
+    assert q.numbers_with_units(" ".join(x["value"] for x in cards[0]["semantic_fields"]))==q.numbers_with_units(claim)
+    roles["details"]="99 million credits"
+    with pytest.raises(a.NarrationHold,match="slot_numeric"):a.ordered_fact_cards({"x":roles},["x"],{"x":{"claim":claim}},claim)

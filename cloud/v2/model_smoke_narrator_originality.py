@@ -97,7 +97,7 @@ def main():
                 for line in status.read_text().splitlines():
                     if line.startswith("VmHWM:"):result["model_peak_rss_kib"]=int(line.split()[1]);break
     except (a.NarrationHold,sa.StructuredReject) as exc:
-        allowed={"slot_unverified_atom","slot_schema","slot_format","slot_role_coverage","slot_token_format","slot_numeric","slot_copy","slot_equivalence","sentence_capacity","sentence_schema","sentence_structure","sentence_depth","sentence_numeric","sentence_copy","sentence_duplicate","sentence_repair_semantics","story_depth","short_schema","short_format","short_numeric","short_copy","short_support","edition_source_copy"}|sa.REASONS
+        allowed={"slot_unverified_atom","slot_packet_copy","slot_schema","slot_format","slot_role_coverage","slot_token_format","slot_numeric","slot_copy","slot_equivalence","sentence_capacity","sentence_schema","sentence_structure","sentence_depth","sentence_numeric","sentence_copy","sentence_duplicate","sentence_repair_semantics","story_depth","short_schema","short_format","short_numeric","short_copy","short_support","edition_source_copy"}|sa.REASONS
         result={"passed":False,"hold":str(exc) if str(exc) in allowed else "synthetic_narration_hold","counts":stats}
     except (Exception,SystemExit) as exc:
         result={"passed":False,"error_type":type(exc).__name__,"counts":stats}

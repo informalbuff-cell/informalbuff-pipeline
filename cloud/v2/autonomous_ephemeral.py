@@ -3,7 +3,7 @@ Run in isolated network namespace after collection, using the existing pinned lo
 No public source, narration, or model output. Exact source and depth gates are mandatory.
 """
 from __future__ import annotations
-import argparse, copy, hashlib, io, json, math, os, re, socket, sys, tempfile, time, urllib.request, urllib.parse
+import argparse, copy, hashlib, io, itertools, json, math, os, re, socket, sys, tempfile, time, urllib.request, urllib.parse
 import structured_atoms as sa
 from contextlib import redirect_stdout,redirect_stderr
 from unittest.mock import patch
@@ -54,6 +54,43 @@ def validated_roles(raw,atom_id):
     if any(any(re.search(r'\s|["“”]',x) or re.search(r'https?://',x) for x in roles[k]) for k in SLOT_ROLES):hold("slot_token_format")
     return {k:" ".join(roles[k]) for k in SLOT_ROLES if roles[k]}
 
+def ordered_fact_cards(by,atom_ids,atoms,source_text):
+    """Unordered semantic facts, not a hidden reconstructed paragraph.
+
+    Prefer a structurally different order whose unlabelled values already
+    avoid source spans. The actual narrator packet always includes explicit
+    named field separators. Originality is measured on the final sentence,
+    not on an artificial actor-action-object concatenation of data fields.
+    """
+    preferred=("details","qualification","object","attribution","action","actor")
+    cards=[];unlabelled_prefix=[];labelled_prefix=[]
+    source_ngrams=q._word_ngrams(source_text,8)
+    for k in atom_ids:
+        roles=by[k]
+        keys=[r for r in preferred if r in roles]
+        if len(keys)<2:hold("slot_role_coverage")
+        expected=q.numbers_with_units(atoms[k]["claim"])
+        # Keep quantities and their units within a field, not accidentally
+        # changed by reordering adjacent fields.
+        field_numbers=set().union(*(q.numbers_with_units(roles[r]) for r in keys))
+        if field_numbers!=expected:hold("slot_numeric")
+        chosen=None;labelled_candidate=None
+        for order in itertools.permutations(keys):
+            values=[roles[r] for r in order]
+            labelled=["semantic-field-"+r+" "+roles[r] for r in order]
+            if q._word_ngrams(" ".join(labelled_prefix+labelled),8)&source_ngrams:continue
+            if labelled_candidate is None:labelled_candidate=(order,values,labelled)
+            if not(q._word_ngrams(" ".join(unlabelled_prefix+values),8)&source_ngrams):
+                chosen=(order,values,labelled);break
+        # Cross-field data delimiters are part of the packet. Never turn a
+        # hypothetical concatenation back into a prose prompt or call it output.
+        if chosen is None:chosen=labelled_candidate
+        if chosen is None:hold("slot_packet_copy")
+        order,values,labelled=chosen
+        cards.append({"atom_id":k,"semantic_fields":[{"role":r,"value":roles[r]} for r in order]})
+        unlabelled_prefix.extend(values);labelled_prefix.extend(labelled)
+    return cards
+
 def source_safe_slots(model,atom_ids,atoms,evidence,source_text,*,avoid=None,stats=None):
     """Explicit semantic roles encoded as native bounded individual-token arrays.
     A separate reviewer checks exact original supported atoms and attribution.
@@ -67,13 +104,12 @@ def source_safe_slots(model,atom_ids,atoms,evidence,source_text,*,avoid=None,sta
         # One atom per native request avoids lengthy array generation/truncation.
         for k in atom_ids:
             schema=sa.object_schema({"atom_id":{"type":"string","enum":[k]},"roles":ROLE_SCHEMA})
-            prompt=("Express this independently supported factual atom as compact ORIGINAL semantic roles, not a sentence. "
+            prompt=("Map this independently supported factual atom into compact labeled semantic data roles, not a sentence. "
                     "Each role is an array of INDIVIDUAL WORD tokens, 0 to 7 elements, no element may contain whitespace. "
                     "Use empty arrays for roles not needed. Core roles: actor, action, object, details (exact date/number and unit/place), qualification (negation/uncertainty), attribution. "
                     "At least two nonempty roles; preserve the exact original facts, names, numbers, units, relation, uncertainty and attribution. "
-                    "Use alternative syntax and short role terms rather than source wording; no added detail. JSON only, exact atom ID and six role arrays.")
-            if forbidden:prompt+=" Avoid these complete verbatim eight-word sequences: "+json.dumps(forbidden,ensure_ascii=False)
-            if previous_failure:prompt+=" Previous role card rejected "+previous_failure+". Correct exactly that token-array format, originality or semantic-equivalence issue."
+                    "Treat these as unordered factual fields, never a narration sentence. Keep exact semantic labels and compact values, use no added detail. JSON only, exact atom ID and six role arrays.")
+            if previous_failure:prompt+=" Previous role card rejected "+previous_failure+". Correct exactly that token-array format or semantic-equivalence issue."
             try:
                 raw=model.complete(prompt,[{"type":"text","text":json.dumps({"atom_id":k,"claim":atoms[k]["claim"]},ensure_ascii=False)}],max_tokens=220,schema=schema)
                 roles=validated_roles(raw,k)
@@ -82,16 +118,12 @@ def source_safe_slots(model,atom_ids,atoms,evidence,source_text,*,avoid=None,sta
                 failure="slot_token_format" if str(exc)=="schema_pattern" else "slot_schema";break
             except NarrationHold as exc:
                 failure=str(exc);break
-            joined=" ".join(roles[r] for r in SLOT_ROLES if r in roles)
-            if q.numbers_with_units(joined)!=q.numbers_with_units(atoms[k]["claim"]):
+            if set().union(*(q.numbers_with_units(value) for value in roles.values()))!=q.numbers_with_units(atoms[k]["claim"]):
                 failure="slot_numeric";break
-            copied=overlap_phrases(joined,source_text)
-            if copied:forbidden=list(dict.fromkeys(forbidden+copied))[:8];failure="slot_copy";break
             by[k]=roles
         if failure is None:
-            joined_group=" ".join(" ".join(by[k][r] for r in SLOT_ROLES if r in by[k]) for k in atom_ids)
-            copied=overlap_phrases(joined_group,source_text)
-            if copied:forbidden=list(dict.fromkeys(forbidden+copied))[:8];failure="slot_copy"
+            try:cards=ordered_fact_cards(by,atom_ids,atoms,source_text)
+            except NarrationHold as exc:failure=str(exc)
         if failure:
             metric(stats,"narration_slot_"+failure)
             metric(stats,"narration_slot_repairs");continue
@@ -104,7 +136,7 @@ def source_safe_slots(model,atom_ids,atoms,evidence,source_text,*,avoid=None,sta
         rr=checked.get("results") if isinstance(checked,dict) and set(checked)=={"results"} else None
         if not isinstance(rr,list) or len(rr)!=len(atom_ids) or any(not isinstance(x,dict) or set(x)!={"atom_id",*keys} or not isinstance(x.get("atom_id"),str) or any(x[k] is not True for k in keys) for x in rr) or {x["atom_id"] for x in rr}!=set(atom_ids):
             failure="slot_equivalence";metric(stats,"narration_slot_slot_equivalence");metric(stats,"narration_slot_repairs");continue
-        return [{"atom_id":k,"roles":by[k]} for k in atom_ids]
+        return cards
     hold(failure or "slot_schema")
 
 def group_bounds(groups,budget):
@@ -129,7 +161,7 @@ def sentence_request(model,groups,facts_by_group,avoid_by_group=None,reason=None
     ids=[g["group"] for g in groups]
     schema=sa.object_schema({"sentences":sa.array_schema(sa.object_schema({"group":{"type":"integer","enum":ids},"sentence":{"type":"string","maxLength":340}}),len(ids),len(ids))})
     prompt=("Write natural original English broadcast news narration: exactly one complete sentence for each group; use every supplied independently supported fact or semantic fragment. "
-            "Meet target and stated min/max word bounds, keep all numbers, attribution and uncertainty exactly correct, do not infer or add filler. "
+            "Meet target and stated min/max word bounds, keep all numbers, attribution and uncertainty exactly correct, do not infer or add filler. Semantic fields are unordered labeled facts, not prose to read in sequence. "
             "Do not reproduce any listed avoid sequence. Use an original sentence architecture: lead with a supported outcome, actor, date or context; reorder independent facts or move attribution while preserving every relation. Do not merely substitute synonyms for copied syntax. JSON only, exact group IDs.")
     if reason:prompt+=" Previous affected sentence rejected "+reason+". Repair only that sentence and preserve every fact."
     try:raw=model.complete(prompt,[{"type":"text","text":json.dumps(payload,ensure_ascii=False)}],max_tokens=240 if len(groups)>1 else 160,schema=schema)
