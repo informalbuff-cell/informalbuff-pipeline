@@ -7,7 +7,10 @@ import quality_model as q
 
 def main():
     start=time.monotonic()
-    hard={"rank":1,"head":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","spoken":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","publisher":"Synthetic source","category":"WEATHER","verification":{"verified":True},"visual_scene":"generic"}
+    hard={"rank":1,"head":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","spoken":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","publisher":"Synthetic source","category":"WEATHER","verification":{"verified":True},"visual_scene":"generic","context_sentences":[
+      {"verified":True,"text":"The local emergency agency announced a warning after rainfall raised river levels."},
+      {"verified":True,"text":"Forecasters said winds may reach 100 km/h, while officials asked residents near the river to watch updates."},
+      {"verified":True,"text":"Emergency officials also advised residents not to travel on flooded roads while conditions remain dangerous."}]}
     low={"rank":2,"head":"Library announces extended routine opening hours","spoken":"Library announces extended routine opening hours","publisher":"Synthetic source","category":"LOCAL","verification":{"verified":True},"visual_scene":"generic"}
     def brief(item):
         return {"hook":item["head"],"items":[item]}
@@ -41,13 +44,15 @@ def main():
         with q.LocalModel(binary,directory,vision=False) as model:
             positive=q.editorial_review_compact(model,brief(hard))
             negative=q.editorial_review_compact(model,brief(low))
+            paraphrase=q.paraphrase_long(model,brief(hard))
+            print(json.dumps({"original_paraphrase_passed":paraphrase["passed"],"score":paraphrase["score"],"issues":paraphrase["issues"]}),flush=True)
         print(json.dumps({"editorial_positive_score":positive["score"],"editorial_positive_passed":positive["passed"],"editorial_low_value_score":negative["score"],"editorial_low_value_passed":negative["passed"]}),flush=True)
         with q.LocalModel(binary,directory,vision=True) as model:
             v=q.vision_review(model,[(1,path)],brief(hard))
             print(json.dumps({"visual_valid":True,"visual_score":v["score"],"visual_passed":v["passed"],"visual_issues":v["issues"],"schema_repairs":v["schema_repairs"]}),flush=True)
             neg=q.vision_review(model,[(1,bad)],brief(hard))
             print(json.dumps({"negative_visual_score":neg["score"],"negative_visual_passed":neg["passed"],"negative_issues":neg["issues"]}),flush=True)
-        passed=bool(positive["passed"] and positive["score"]>negative["score"] and not negative["passed"] and v["passed"] and not neg["passed"] and v["score"]>neg["score"])
+        passed=bool(paraphrase["passed"] and positive["passed"] and positive["score"]>negative["score"] and not negative["passed"] and v["passed"] and not neg["passed"] and v["score"]>neg["score"])
         print(json.dumps({"model":q.model_info()[0],"fixture_validation_passed":passed,"elapsed_seconds":round(time.monotonic()-start,3),"production_validated":False}),flush=True)
         if not passed:raise RuntimeError("fixture quality discrimination failed")
 if __name__=="__main__":main()

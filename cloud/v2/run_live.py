@@ -120,6 +120,7 @@ def parse_srt(path: Path) -> list[dict]:
 
 
 import quality_model as quality
+from caption_policy import cover_tagline
 
 
 def main() -> int:
@@ -168,7 +169,7 @@ def main() -> int:
             raise SystemExit(f"model checksum mismatch {name}: {got}")
     print("[live] Kokoro model hashes verified", flush=True)
 
-    for name in ("audio_live.py", "render_live.py", "approved_audio.py"):
+    for name in ("audio_live.py", "render_live.py", "approved_audio.py", "caption_policy.py"):
         shutil.copy2(ROOT / name, work / name)
     shutil.copy2(APPROVED / "voice_runtime.py", work / "voice_runtime.py")
     env = os.environ.copy()
@@ -192,7 +193,7 @@ def main() -> int:
     picture = work / "Live-Picture.mp4"
     visual = {"enabled":False,"passed":False,"score":None,"issues":[],"elapsed_seconds":0}
     attempts = 1+audio_retry
-    qa_brief=dict(brief,qa_cover_title="TOP 10 NEWS TODAY")
+    qa_brief=dict(brief,qa_cover_title="TOP 10 NEWS TODAY",qa_cover_hook=cover_tagline(brief["items"][0]))
     if args.quality_model:
         local_timing = json.loads((work / "live-timing.json").read_text())
         timestamps = [float(a)+float(b)*0.5 for a,b in zip(local_timing["starts"][1:11],local_timing["durations"][1:11])]

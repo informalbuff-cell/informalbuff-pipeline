@@ -39,6 +39,7 @@ def run(cmd, cwd, env=None, label=""):
 
 
 import quality_model as quality
+from caption_policy import cover_tagline
 
 
 def main() -> int:
@@ -65,19 +66,23 @@ def main() -> int:
     # Copy any final short metadata rights ledger for context.
     if (live / "rights-ledger.json").exists():
         shutil.copy2(live / "rights-ledger.json", out / "rights-ledger.json")
-    long_brief = long_form.build_long_brief(live_brief, work / "long-brief.json")
+    paraphrase=quality.review_long_paraphrases(live_brief,enabled=args.quality_model)
+    long_brief = long_form.build_long_brief(live_brief, work / "long-brief.json",paraphrase.get("summaries"))
     print("[long] segments", len(long_brief["segments"]), "lines", len(long_brief["lines"]), "words", long_brief["word_count"], flush=True)
     def qa_brief_for_long():
         spoken={seg["rank"]:" ".join(seg.get("texts",[])) for seg in long_brief["segments"] if seg["kind"]=="story"}
-        return dict(live_brief,qa_cover_title="THE DAY IN 10 STORIES",items=[dict(item,spoken=spoken[item["rank"]]) for item in live_brief["items"]])
+        return dict(live_brief,qa_cover_title="THE DAY IN 10 STORIES",qa_cover_hook=cover_tagline(live_brief["items"][0]),items=[dict(item,spoken=spoken[item["rank"]]) for item in live_brief["items"]])
     editorial=quality.review_with_model("editorial",qa_brief_for_long(),enabled=args.quality_model)
+    editorial["passed"]=bool(editorial.get("passed") and paraphrase.get("passed"))
+    editorial["issues"]+=paraphrase.get("issues",[])
+    editorial["elapsed_seconds"]+=paraphrase.get("elapsed_seconds",0)
 
     model_dir = Path(os.environ.get("KOKORO_MODEL_DIR", "/workspace/shared/adam-voice-models"))
     for name, expected in MODEL_SHA.items():
         p = model_dir / name
         if not p.exists() or sha256(p) != expected:
             raise SystemExit(f"model check failed: {name}")
-    for name in ("audio_long.py", "render_long.py", "render_live.py", "approved_audio.py"):
+    for name in ("audio_long.py", "render_long.py", "render_live.py", "approved_audio.py", "caption_policy.py"):
         shutil.copy2(ROOT / name, work / name)
     shutil.copy2(APPROVED / "voice_runtime.py", work / "voice_runtime.py")
     env = os.environ.copy()

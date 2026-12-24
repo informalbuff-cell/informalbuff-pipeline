@@ -18,6 +18,7 @@ from functools import lru_cache
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
+from caption_policy import cover_tagline
 
 P = pathlib.Path(__file__).resolve().parent
 W, H, FPS = 720, 1280, 30
@@ -453,8 +454,7 @@ def draw_generic(im, d, item, p, accent):
     text(d, 66, 350, "SOURCE DOSSIER", 19, "mono", accent, 580)
     text(d, 66, 388, str(item.get("publisher") or "Verified source"), 30, "bold", WHITE, 580)
     d.line((66, 440, 650, 440), fill=(65, 105, 120), width=2)
-    contexts = [str(c.get("text") or "") for c in item.get("context_sentences",[]) if c.get("verified") is True and c.get("text")]
-    evidence = contexts[0] if contexts else str(item.get("head") or "")
+    evidence = cover_tagline(item)
     block(d, 66, 470, evidence, "body", 30, WHITE, 570, max_lines=4, line_gap=1.13, minsize=22)
     text(d, 66, 655, "SOURCE CONTEXT  •  NO EVENT FOOTAGE", 18, "mono", MUTED, 570)
     _scene_label(d, "DOCUMENTARY SOURCE CARD", accent)
@@ -724,7 +724,13 @@ def cover(brief: dict):
     if im is None:
         im = BGS[0].copy()
         tmp = ImageDraw.Draw(im)
-        draw_scene(im, tmp, item, 0.42, accent, 1)
+        if item.get("visual_scene")=="generic":
+            rounded(tmp,(40,325,680,706),20,(8,25,35),outline=(70,110,120),width=2)
+            text(tmp,62,370,"TODAY’S LEAD",23,"mono",accent,590)
+            text(tmp,62,445,str(item.get("category") or "NEWS").upper(),96,"display",WHITE,590,minsize=50)
+            text(tmp,62,630,"VERIFIED BRIEFING  •  NO EVENT FOOTAGE",18,"mono",MUTED,590)
+        else:
+            draw_scene(im, tmp, item, 0.42, accent, 1)
     d = ImageDraw.Draw(im)
     for yy in range(0, 330, 4):
         d.line((0, yy, W, yy), fill=mix((4, 14, 23), (6, 18, 27), yy / 330))
@@ -734,16 +740,16 @@ def cover(brief: dict):
     text(d, 36, 104, "LIVE NEWS EDITION", 19, "mono", TEAL, 430)
     text(d, 34, 112, "TOP 10", 104, "display", WHITE, 650)
     text(d, 36, 238, "NEWS TODAY", 52, "display", GOLD, 650)
-    hook = brief.get("hook", "")
-    size = 29
+    hook = cover_tagline(item)
+    size = 36
     lines = wrapped(hook, "bold", size, 600)
-    while len(lines) > 5 and size > 22:
+    while len(lines) > 3 and size > 22:
         size -= 1
         lines = wrapped(hook, "bold", size, 600)
     card_bottom = min(1050, max(930, 800 + len(lines) * int(size * 1.16) + 96))
     rounded(d, (38, 742, 682, card_bottom), 16, (5, 18, 28), outline=(95, 125, 132), width=2)
     text(d, 58, 762, "TODAY'S LIVE FEED", 18, "mono", accent, 300)
-    block(d, 58, 800, hook, "bold", size, WHITE, 600, max_lines=5, line_gap=1.16, minsize=22)
+    block(d, 58, 800, hook, "bold", size, WHITE, 600, max_lines=3, line_gap=1.16, minsize=22)
     text(d, 58, card_bottom - 46, "10 STORIES  •  VERIFIED SOURCES  •  SOURCE-LINKED", 18, "mono", TEAL, 590)
     text(d, 38, 1110, "ORIGINAL MAPS + ILLUSTRATIONS  •  RIGHTS LEDGER RECORDED", 17, "mono", MUTED, 644)
     text(d, 38, 1162, "PRIVATE TEST  •  NOT FOR PUBLISHING", 19, "bold", GOLD, 640)

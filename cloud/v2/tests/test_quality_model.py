@@ -146,3 +146,15 @@ def test_flagged_media_fallback_preserves_story_text():
     orig=item["spoken"]
     assert q.apply_irrelevant_media_fallback(doc,{"issues":[{"code":"irrelevant_media","severity":"blocking","scene_rank":1}]})
     assert "media" not in item and item["visual_scene"]=="generic" and not item["map_countries"] and item["spoken"]==orig
+
+def test_original_long_paraphrase_no_body_copy_or_numeric_invention():
+    item={"rank":1,"head":"City issues a flood warning","publisher":"Synthetic","verification":{"verified":True},"context_sentences":[{"verified":True,"text":"The local emergency agency announced a warning after rainfall raised river levels. Forecasters said winds may reach 100 km/h. Officials asked residents near the river to watch updates and avoid flooded roads."}]}
+    original="Residents close to the river have been asked to monitor updates following a local warning. Rising water levels after rain prompted the emergency agency to act, and officials advised against using roads covered by water. Weather forecasts for the area suggest wind speeds could reach 100 km/h."
+    assert q.original_summary_valid(original,item)
+    assert not q.original_summary_valid(original.replace("100 km/h","200 km/h"),item)
+    assert not q.original_summary_valid(item["context_sentences"][0]["text"]+" This is an additional line of detail about the situation.",item)
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            return {"summary":original} if "summary" in schema["required"] else {"supported":True}
+    result=q.paraphrase_long(Model(),{"items":[item]})
+    assert result["passed"] and result["summaries"][1]==original

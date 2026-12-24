@@ -178,6 +178,8 @@ def select_live_stories() -> list[dict]:
     for it in pool:
         if len(chosen) >= 10 or attempts >= ATTEMPTS:
             break
+        if sensitive_mass_attack(it.get("title") or ""):
+            continue
         topic = it.get("topic") or "world"
         pub = (it.get("publisher") or "unknown").strip().lower()
         if by_topic.get(topic, 0) >= MAX_PER_TOPIC or by_pub.get(pub, 0) >= MAX_PER_PUBLISHER:
@@ -318,8 +320,9 @@ COUNTRY_RULES = [
     (r"\btaiwan\b", "Taiwan"),
     (r"\bmexico\b", "Mexico"),
     (r"\bbrazil\b", "Brazil"),
-    (r"\bcanada\b", "Canada"),
-    (r"\baustralia\b", "Australia"),
+    (r"\bcanada\b|\bcanadian\b", "Canada"),
+    (r"\baustralia\b|\baustralian\b", "Australia"),
+    (r"\bbangladesh\b", "Bangladesh"),
     (r"\bsudan\b", "Sudan"),
     (r"\byemen\b|\btaiz\b", "Yemen"),
     (r"\bsuez\b", "Egypt"),
@@ -373,6 +376,20 @@ def _has(text: str, words: tuple[str, ...]) -> bool:
     return any(re.search(r"\b" + re.escape(w) + r"\b", text, re.I) for w in words)
 
 
+MAP_SCENES={"map_weather","map_tanker","map_geo","trade_chip"}
+def verified_map_countries(title: str, incipit: str, scene: str) -> list[str]:
+    """Only map a verified geographic subject, not incidental body mentions."""
+    if scene not in MAP_SCENES:return []
+    explicit=find_countries(title)
+    if explicit:return explicit[:2] if scene in {"map_geo","trade_chip"} else explicit[:1] if len(explicit)==1 else []
+    # For geographic events only, one unambiguous country in the verified incipit.
+    hinted=find_countries(incipit)
+    return hinted if scene in {"map_weather","map_tanker"} and len(hinted)==1 else []
+
+def sensitive_mass_attack(title: str) -> bool:
+    """Defer operationally sensitive mass-attack stories for human editorial review."""
+    return bool(re.search(r"\b(?:shootings?|bombings?|stabbings?|gunman|gunmen|mass killing|mass murder|mass attack|massacre|terror(?:ist)? attack|mass casualty attack)\b",title or "",re.I))
+
 def classify_scene(title: str, countries: list[str]) -> str:
     t = (title or "").lower()
     if _has(t, ("geomagnetic", "solar storm", "solar flare", "aurora", "coronal mass")):
@@ -409,7 +426,7 @@ def classify_scene(title: str, countries: list[str]) -> str:
         return "finance"
     if _has(t, ("parliament", "bill", "court", "supreme", "election", "president", "minister", "senate", "government", "policy", "referendum")):
         return "parliament"
-    if countries:
+    if countries and _has(t, ("border","summit","diplomatic","exile","return home","cooperation","territorial","cross-border")):
         return "map_geo"
     return "generic"
 
@@ -468,7 +485,7 @@ def ensure_spoken_depth(items: list[dict], target_words: int = 98, max_words: in
         for c in item.get("context_sentences") or []:
             text = str(c.get("text") or "").strip()
             w = len(text.split())
-            if c.get("verified") is True and 8 <= w <= 24 and text and text[-1] in ".!?":
+            if c.get("verified") is True and 8 <= w <= 14 and text and text[-1] in ".!?":
                 cands.append((w, item, text))
     cands.sort(key=lambda x: x[0])
     touched: set[int] = set()
@@ -514,8 +531,11 @@ def build_live_brief(out_path: Path) -> dict:
         facts = extract_facts(title, st.get("incipit") or "", body)
         for fact in facts:
             fact["source_url"] = st["url"]
-        countries = find_countries(" ".join([title, st.get("incipit") or "", body[:500]]))
-        scene = classify_scene(title, countries)
+        headline_countries = find_countries(title)
+        scene = classify_scene(title, headline_countries)
+        countries = verified_map_countries(title, st.get("incipit") or "", scene)
+        if scene in {"map_weather","map_tanker","map_geo"} and not countries:
+            scene = "generic"
         context_sentences = extract_context_sentences(body, title, st.get("incipit") or "")
         items.append({
             "rank": i,

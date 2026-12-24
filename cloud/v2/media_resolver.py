@@ -57,7 +57,7 @@ def query_terms(item: dict) -> list[str]:
         t = title.lower()
         if "flood" in t or "detour" in t:
             return ["flood", "road"]
-        return ["winter", "storm"]
+        return ["winter","storm"] if "winter" in t or "blizzard" in t else ["storm"]
     if scene == "parliament":
         return ["parliament", "building"]
     if scene == "phone":
@@ -93,8 +93,9 @@ def _both_text(r: dict) -> str:
 def _relevant(terms: list[str], result: dict) -> bool:
     if not terms:
         return False
-    toks = _tokens(_both_text(result))
-    title_toks = _tokens(str(result.get("title") or ""))
+    # Match actual complete query words, including meaningful short terms such as oil.
+    toks = set(re.findall(r"[a-z0-9]+",_both_text(result)))
+    title_toks = set(re.findall(r"[a-z0-9]+",str(result.get("title") or "").lower()))
     hits = [t for t in terms if t.lower() in toks]
     title_hits = [t for t in terms if t.lower() in title_toks]
     # At least one query term must be in the asset title itself; this rejects
@@ -103,8 +104,24 @@ def _relevant(terms: list[str], result: dict) -> bool:
         return False
     if len(terms) >= 3:
         return len(hits) >= 2
-    return len(hits) >= max(1, len(terms) - 1)
+    return len(hits) == len(terms)
 
+
+def _scene_relevant(item: dict, terms: list[str], result: dict) -> bool:
+    if not _relevant(terms,result):return False
+    scene=item.get("visual_scene")
+    title=str(result.get("title") or "").lower()
+    evidence=" ".join([title,str(result.get("description") or "").lower()])
+    if scene=="map_weather":
+        places=item.get("map_countries") or []
+        if len(places)!=1:return False
+        place=places[0].lower()
+        aliases={"united states of america":["united states","usa"],"united kingdom":["united kingdom","britain","uk"],"australia":["australia","australian"],"canada":["canada","canadian"]}
+        if not any(re.search(r"\b"+re.escape(alias)+r"\b",evidence) for alias in aliases.get(place,[place])):return False
+    if scene=="space" and any(word in str(item.get("head") or "").lower() for word in ("geomagnetic","solar storm","aurora")):
+        if not any(word in title for word in ("solar","geomagnetic","aurora","coronal","sun")):return False
+        if any(word in title for word in ("dark cloud","thunderstorm","winter storm","rain cloud")):return False
+    return True
 
 def _search(terms: list[str]) -> list[dict]:
     global _OPENVERSE_DISABLED_UNTIL
@@ -240,7 +257,7 @@ def resolve_media(brief: dict, work: Path, out_dir: Path, ledger_path: Path) -> 
                     lic = str(r.get("license") or "").lower()
                     if lic not in ALLOWED_LICENSES:
                         continue
-                    if not _relevant(terms_try, r):
+                    if not _scene_relevant(item, terms_try, r):
                         continue
                     creator = str(r.get("creator") or "").strip()
                     landing = str(r.get("foreign_landing_url") or "").strip()

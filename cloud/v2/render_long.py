@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 import render_live as r
+from caption_policy import cover_tagline
 
 P = pathlib.Path(__file__).resolve().parent
 W, H, FPS = 1280, 720, 30
@@ -120,7 +121,7 @@ def wide_illustration(im, d, seg, p, accent, box=(710,110,1235,610)):
         text(d,x0+22,y0+20,"SOURCE DOSSIER",20,"mono",accent,x1-x0-44)
         text(d,x0+22,y0+60,str(seg.get("publisher") or "Verified source"),30,"bold",WHITE,x1-x0-44,minsize=19)
         d.line((x0+22,y0+105,x1-22,y0+105),fill=(65,105,120),width=2)
-        ctx=next((str(c.get("text")) for c in seg.get("context_sentences",[]) if c.get("verified") and c.get("text")),str(seg.get("head") or ""))
+        ctx=str((seg.get("texts") or [seg.get("head") or "Verified briefing"])[0])
         block(d,x0+22,y0+128,ctx,"body",24,MUTED,x1-x0-44,max_lines=max(2,min(5,(y1-y0-174)//30)),line_gap=1.12,minsize=19)
         text(d,x0+22,y1-36,"VERIFIED CONTEXT  •  NO EVENT FOOTAGE",18,"mono",accent,x1-x0-44)
         return
@@ -147,7 +148,7 @@ def build_base(seg, idx, total_stories, brief):
     if im is None:
         im = wide_bg(accent, seg.get("rank") or 99)
         d0 = ImageDraw.Draw(im)
-        if seg.get("map_countries"):
+        if seg.get("map_countries") and seg.get("visual_scene") in {"map_weather","map_geo","map_tanker","trade_chip"}:
             draw_wide_map(im, d0, seg, 0.4, accent)
         else:
             # leave right side for illustration
@@ -214,7 +215,7 @@ def cover(long_brief):
     text(d, 46, 152, "THE DAY IN 10 STORIES", 84, "display", WHITE, 1180, minsize=56)
     d.rounded_rectangle((40,312,655,548),14,fill=(4,14,23),outline=(65,103,115),width=2)
     text(d,62,332,"TODAY’S LEAD STORY",22,"mono",TEAL,570)
-    block(d,62,378,seg.get("head") or long_brief.get("hook",""),"display",45,WHITE,565,max_lines=3,line_gap=1.02,minsize=32)
+    block(d,62,378,cover_tagline(seg),"display",45,WHITE,565,max_lines=3,line_gap=1.02,minsize=32)
     text(d, 48, 590, "CONTEXT  •  VERIFIED SOURCES  •  RIGHTS LEDGER", 24, "mono", TEAL, 1100)
     text(d, 48, 650, "PRIVATE QA  •  PUBLISHING DISABLED", 24, "bold", GOLD, 800)
     im.resize((1920, 1080), Image.Resampling.LANCZOS).save(P / "long-cover.jpg", quality=95)
@@ -233,23 +234,34 @@ def main():
          "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)],
         stdin=subprocess.PIPE,
     )
-    bases = {}
+    previous=None
     for seg in brief["segments"]:
-        idx = seg["index"]
-        bases[idx] = build_base(seg, idx, total_stories, brief)
-    for seg in brief["segments"]:
-        idx = seg["index"]
-        start, end = timing["segment_starts"][idx], timing["segment_ends"][idx]
-        num = max(1, round((end - start) * FPS))
-        base = bases[idx]
+        idx=seg["index"]
+        start,end=float(timing["segment_starts"][idx]),float(timing["segment_ends"][idx])
+        num=max(1,round((end-start)*FPS))
+        line_ids=[j for j,k in enumerate(timing["line_segments"]) if k==idx]
+        bases={}
+        for j in line_ids:
+            view=dict(seg)
+            if seg["kind"]=="story":
+                # Show the currently narrated sentence, not a dense wall of all article text.
+                view["texts"]=[seg.get("head",""),timing["script"][j]]
+            bases[j]=build_base(view,idx,total_stories,brief)
+        base=build_base(seg,idx,total_stories,brief) if not bases else bases[line_ids[0]]
         for i in range(num):
-            frame = base.copy()
-            d = ImageDraw.Draw(frame)
-            q = i / max(1, num - 1)
-            # thin animated accent line + time progress
-            d.rectangle((44, 620, 44 + int(1220 * q), 624), fill=r.ACC[(max(1, seg.get("rank") or 1) - 1) % len(r.ACC)])
+            position=start+i/FPS
+            eligible=[j for j in line_ids if float(timing["starts"][j])<=position+.02]
+            if eligible:base=bases[eligible[-1]]
+            frame=base.copy()
+            # Short cross-dissolve between story compositions; no duplicated article media.
+            if previous is not None and i<8:
+                frame=Image.blend(previous,frame,(i+1)/8)
+            d=ImageDraw.Draw(frame)
+            q=i/max(1,num-1)
+            d.rectangle((44,620,44+int(1220*q),624),fill=r.ACC[(max(1,seg.get("rank") or 1)-1)%len(r.ACC)])
             proc.stdin.write(frame.tobytes())
-        print("SEG", idx, seg["kind"], num, round(end - start, 1), flush=True)
+        previous=base
+        print("SEG",idx,seg["kind"],num,round(end-start,1),flush=True)
     proc.stdin.close()
     rc = proc.wait()
     if rc != 0 or not out.exists() or out.stat().st_size < 10000:

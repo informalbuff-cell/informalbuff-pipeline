@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import sys
+import re
 from pathlib import Path
 
 
-def build_long_brief(brief: dict, out_path: Path) -> dict:
+def build_long_brief(brief: dict, out_path: Path, summaries: dict | None = None) -> dict:
+    summaries=summaries or {}
     segments = []
     lines = []
 
@@ -33,20 +35,12 @@ def build_long_brief(brief: dict, out_path: Path) -> dict:
     ])
     for i, item in enumerate(brief.get("items") or [], 1):
         title = " ".join((item.get("head") or "").split()).strip().rstrip(".")
-        texts = [title + "."]
-        ctx = item.get("context_sentences") or []
-        chosen = [c.get("text") for c in ctx if c.get("text") and c.get("verified")]
-        # keep total segment narration around 55-85 words
-        used = 0
-        for s in chosen:
-            if used >= 2 and len(" ".join(texts).split()) > 58:
-                break
-            texts.append(s)
-            used += 1
-            if len(texts) >= 4:
-                break
-        if len(texts) == 1:
-            texts.append(f"Reporting by {item.get('publisher') or 'the source'}.")
+        summary=summaries.get(item["rank"])
+        if summary:
+            texts=[x.strip() for x in re.split(r"(?<=[.!?])\s+",summary) if x.strip()]
+        else:
+            # A missing/unverified model summary is not permission to copy an article body.
+            texts=[title+".",f"Reporting by {item.get('publisher') or 'the source'}. Consult the verified source for context."]
         add_seg("story", f"Story {i:02d} • {item.get('category', 'NEWS')}", item, texts)
     add_seg("outro", "Briefing complete", None, [
         "That is the briefing. Every story, source, and licence is recorded in the companion rights ledger. Stay curious."
