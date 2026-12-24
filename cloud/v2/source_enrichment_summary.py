@@ -43,6 +43,7 @@ COUNT_KEYS.update({
     "expanded_metadata_paired_groups","base_verified_pair_groups","base_api_requests","expanded_verified_pair_groups",
     "expansion_api_requests","expansion_detail_attempts","publisher_url_duplicate_skipped"
 })
+NARRATION_HOLD_CODES={"sentence_capacity","sentence_schema","sentence_structure","sentence_depth","sentence_numeric","sentence_copy","sentence_duplicate","story_depth","story_narration","short_schema","short_format","short_numeric","short_copy","short_support","source_proof_not_passed","enrichment","narration_review","plan_mismatch","exact_ten_narrations_required","narration_format","narration_atom_coverage","narration_depth","narration_source_copy","narration_numeric_mismatch","narration_sentence_structure","narration_repeated_fact_or_filler","aggregate_narration_length","independent_narration_review_failed","cross_story_distinctness_failed","manifest_integrity","manifest_scope","manifest_time","manifest_source_verdict","manifest_narration","manifest_enrichment","manifest_shorts","manifest_short_support","manifest_short_atom_ids","manifest_short_numeric","manifest_short_copy","manifest_freshness","offline_namespace_required","private_registry_required","manifest_exists"}
 STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","scene_balance","lead_quality",
     "unverified_article","missing_rights_metadata","invalid_evidence","unverified_enrichment",
     "stale_evidence_verification","primary_identity_mismatch","invalid_evidence_origin","missing_primary_evidence",
@@ -53,15 +54,15 @@ HOLDS={"in_progress","collection_summary_unavailable","proof_summary_unavailable
     "daily_quota_header_missing","expansion_quota_unconfirmed_or_insufficient","daily_quota_insufficient","monthly_quota_insufficient","feed_schema_uncertain",
     "feed_access_or_quota_denied","feed_http_uncertain","feed_listing_schema_uncertain","feed_detail_schema_uncertain",
     "source_registry_insufficient_for_enrichment","no_feasible_verified_enriched_ten","no_feasible_potential_ten",
-    "cross_story_identity_rejected","bounded_source_proof_error","offline_deadline","offline_namespace_required"}
+    "cross_story_identity_rejected","autonomous_narration_hold","bounded_source_proof_error","offline_deadline","offline_namespace_required"}
 PHASES={"quota_probe","feed_listing","primary_collection","secondary_collection","collection_complete",
-    "editorial_screen","atom_review","potential_plan","feasible_set","whole_identity","complete","hold"}
+    "editorial_screen","atom_review","potential_plan","feasible_set","whole_identity","narration_review","complete","hold"}
 NUMERIC_KEYS={"elapsed_seconds","selected_story_count","selected_publishers","selected_categories","selected_scenes",
     "selected_supported_atoms","selected_supported_citations","selected_corroborated_atoms","selected_cited_source_pages",
     "selected_enriched_stories","verified_atom_word_capacity","planned_original_words","min_story_target",
     "max_story_target","actual_narration_words","qualified_candidate_count","qualified_enriched_candidates",
     "candidate_category_count","candidate_scene_count","capacity_across_candidates_not_edition","model_peak_rss_kib"}
-BOOL_KEYS={"passed","offline","production_validated","quota_safe_stop"}
+BOOL_KEYS={"passed","offline","production_validated","quota_safe_stop","source_capacity_passed","narration_review_passed"}
 ERROR_TYPES={"TimeoutError","ValueError","TypeError","KeyError","RuntimeError","OSError","SystemExit","QuotaHold","EditorialHold","HTTPError","URLError","JSONDecodeError"}
 def counts_only(value):
     if not isinstance(value,dict):return {}
@@ -78,6 +79,7 @@ def sanitize(value):
         if key in value:out[key]=counts_only(value[key])
     if isinstance(value.get("phase"),str) and value["phase"] in PHASES:out["phase"]=value["phase"]
     if (isinstance(value.get("hold"),str) and value["hold"] in HOLDS) or (value.get("hold") is None and "hold" in value):out["hold"]=value["hold"]
+    if isinstance(value.get("narration_hold_reason"),str) and value["narration_hold_reason"] in NARRATION_HOLD_CODES:out["narration_hold_reason"]=value["narration_hold_reason"]
     if isinstance(value.get("error_type"),str) and value["error_type"] in ERROR_TYPES:out["error_type"]=value["error_type"]
     if value.get("model")==MODEL:out["model"]=MODEL
     if value.get("model_sha256")==MODEL_SHA:out["model_sha256"]=MODEL_SHA

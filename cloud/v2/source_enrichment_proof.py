@@ -1073,7 +1073,7 @@ def diagnose_registry(qualified,reviewed=None):
         out["diagnostic_"+label]=diagnostic_possible(profiles,omit)
     return out
 
-def proof(model,registry,counts=None,checkpoint=lambda phase:None):
+def proof(model,registry,counts=None,checkpoint=lambda phase:None,verified_callback=None):
     if counts is None:counts={}
     counts.update(registry["counts"]);now=datetime.now(timezone.utc)
     checkpoint("editorial_screen")
@@ -1132,6 +1132,7 @@ def proof(model,registry,counts=None,checkpoint=lambda phase:None):
             citations+=len(atom["evidence_ids"])
             used_sources.update(evidence[k]["url"] for k in atom["evidence_ids"])
             if len({evidence[k]["publisher"].lower() for k in atom["evidence_ids"]})>=2:corroborated+=1
+    if passed and verified_callback is not None:verified_callback(selected,plan,now)
     return {"passed":passed,"hold":None if passed else "cross_story_identity_rejected","counts":counts,
             "selected_story_count":len(selected),"selected_publishers":len({s["publisher"].lower() for s in selected}),
             "selected_categories":len({s["category"] for s in selected}),"selected_scenes":len({s["visual_scene"] for s in selected}),
