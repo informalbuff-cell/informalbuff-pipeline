@@ -1,8 +1,8 @@
 {
-  "request_id": "reserved-secondary-discovery-actual-source-proof-20261224-1241",
+  "request_id": "corroboration-first-actual-source-proof-20261224-1253",
   "publishing_disabled": true,
   "media_fetch_disabled": true,
   "raw_artifacts_disabled": true,
   "quota_guard_required": true,
-  "scope": "dedicated same-event secondary discovery and official facts-only corroboration"
+  "scope": "paired-event-first acquisition before primary detail, official reverse anchor discovery; one bounded source-only proof"
 }
