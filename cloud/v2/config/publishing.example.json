@@ -1,0 +1,21 @@
+{
+  "_comment": "Example only. New publication paths are disabled by default. Never commit credentials; use GitHub Actions secrets.",
+  "enabled": false,
+  "dry_run": true,
+  "buffer_organization_id": "",
+  "channels": {
+    "instagram": "informal.buff",
+    "facebook": "Informal Buff",
+    "youtube": "Informal Buff"
+  },
+  "youtube": {
+    "enabled": false,
+    "privacy": "private"
+  },
+  "youtube_short_privacy": "private",
+  "schedule": {
+    "timezone": "Asia/Kolkata",
+    "morning": "07:00",
+    "evening": "19:00"
+  }
+}
