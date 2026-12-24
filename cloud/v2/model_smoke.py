@@ -45,7 +45,7 @@ def main():
             positive=q.editorial_review_compact(model,brief(hard))
             negative=q.editorial_review_compact(model,brief(low))
             hook=q.propose_cover_hook(model,hard)
-            print(json.dumps({"cover_hook_passed":hook["passed"]}),flush=True)
+            print(json.dumps({"cover_hook_passed":hook["passed"],"cover_rejection_codes":hook.get("rejections",[])}),flush=True)
             paraphrase=q.paraphrase_long(model,brief(hard))
             print(json.dumps({"original_paraphrase_passed":paraphrase["passed"],"score":paraphrase["score"],"issues":paraphrase["issues"]}),flush=True)
         print(json.dumps({"editorial_positive_score":positive["score"],"editorial_positive_passed":positive["passed"],"editorial_low_value_score":negative["score"],"editorial_low_value_passed":negative["passed"]}),flush=True)

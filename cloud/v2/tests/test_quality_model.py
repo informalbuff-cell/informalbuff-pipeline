@@ -168,3 +168,24 @@ def test_cover_hook_is_original_and_supported():
         def complete(self,system,payload,max_tokens,schema):
             return {"hook":"Flood alert for city residents"} if "hook" in schema["required"] else {"supported":True}
     assert q.propose_cover_hook(Model(),item)["passed"]
+
+def test_cover_repair_changes_prompt_and_preserves_gates():
+    item={"rank":1,"head":"City issues flood warning after heavy rain","publisher":"Synthetic","verification":{"verified":True},"context_sentences":[{"verified":True,"text":"Forecasters expect additional rain."}]}
+    class Model:
+        def __init__(self):self.calls=[]
+        def complete(self,system,payload,max_tokens,schema):
+            if "hook" not in schema["required"]:return {"supported":True}
+            self.calls.append(system)
+            return {"hook":"City issues flood warning after heavy rain" if len(self.calls)==1 else "Flood alert for city residents"}
+    m=Model()
+    result=q.propose_cover_hook(m,item)
+    assert result["passed"] and result["rejections"]==["source_copy"]
+    assert len(m.calls)==2 and "source_copy" in m.calls[1] and m.calls[0]!=m.calls[1]
+
+def test_cover_rejects_unverified_claim_twice():
+    item={"rank":1,"head":"City issues flood warning after heavy rain","publisher":"Synthetic","verification":{"verified":True},"context_sentences":[]}
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            return {"hook":"Entire city evacuated before flood"} if "hook" in schema["required"] else {"supported":False}
+    result=q.propose_cover_hook(Model(),item)
+    assert not result["passed"] and result["rejections"]==["unsupported_claim","unsupported_claim"]
