@@ -14,8 +14,11 @@ import quality_model as q
 import variable_depth_newsroom as v
 from source_enrichment_summary import atomic_write
 
-MAX_DETAIL_ATTEMPTS=32
+BASE_DETAIL_ATTEMPTS=32
+MAX_DETAIL_ATTEMPTS=87
 MAX_GROUPS=20
+EXPANSION_MAX_GROUPS=26
+EXPANSION_QUERY_LIMIT=20
 INITIAL_LIST_OFFSETS=(0,10,20)
 PRIMARY_DETAIL_LIMIT=32
 TARGETED_DISCOVERY_LIMIT=12
@@ -27,7 +30,8 @@ SECONDARY_DETAIL_BASE=32
 SECONDARY_DETAIL_LIMIT=32
 MAX_SECONDARIES_PER_PRIMARY=2
 MIN_SECONDARY_CANDIDATE_GROUPS=6
-MAX_OFFICIAL_ARTICLE_ATTEMPTS=6
+BASE_OFFICIAL_ARTICLE_ATTEMPTS=6
+MAX_OFFICIAL_ARTICLE_ATTEMPTS=10
 MAX_EVIDENCE=12
 MIN_ENRICHED_STORIES=3
 MODEL="Qwen3-8B-Q4_K_M"
@@ -54,21 +58,22 @@ def group_candidates(pool):
     return multi+[g for g in groups if id(g) not in chosen_ids]
 
 
-MAX_API_REQUESTS=65
-QUOTA_RESERVE=100
+BASE_API_REQUESTS=65
+MAX_API_REQUESTS=120
+QUOTA_RESERVE=1000
 class QuotaHold(RuntimeError):pass
 
 
 def quota_stage_budget():
     return {"initial_listing":len(news.LIVE_TOPICS)*len(INITIAL_LIST_OFFSETS),
             "targeted_discovery":TARGETED_DISCOVERY_LIMIT,"paired_event_details":PAIR_DETAIL_LIMIT,
-            "reserved_singleton_details":RESERVED_SINGLETON_DETAILS,"total":MAX_API_REQUESTS}
+            "reserved_singleton_details":RESERVED_SINGLETON_DETAILS,"total":BASE_API_REQUESTS}
 
 def can_target_discovery(counts):
-    return counts.get("api_requests",0)<MAX_API_REQUESTS-SECONDARY_DETAIL_BASE
+    return counts.get("api_requests",0)<BASE_API_REQUESTS-SECONDARY_DETAIL_BASE
 
 def secondary_api_allowance(counts):
-    return max(0,min(SECONDARY_DETAIL_LIMIT-counts.get("secondary_detail_attempts",0),MAX_API_REQUESTS-counts.get("api_requests",0)))
+    return max(0,min(SECONDARY_DETAIL_LIMIT-counts.get("secondary_detail_attempts",0),BASE_API_REQUESTS-counts.get("api_requests",0)))
 def daily_remaining(headers):
     lowered={str(k).lower():str(val) for k,val in headers.items()}
     found=[]
@@ -89,12 +94,25 @@ class QuotaSafeFeed:
     def __init__(self,counts):
         self.key=os.environ.get("FREENEWSAPI_KEY","")
         if not self.key:raise QuotaHold("feed_access_missing")
-        self.counts=counts;self.remaining=None;self.last=0
+        self.counts=counts;self.remaining=None;self.last=0;self.expansion=False;self.last_explicit=False;self.blocked=False
         self.opener=urllib.request.build_opener(q.NoRedirect())
+    def begin_expansion(self):
+        if self.blocked or not self.last_explicit or self.remaining is None or self.remaining<MAX_API_REQUESTS-self.counts.get("api_requests",0)+QUOTA_RESERVE:
+            self.blocked=True
+            raise QuotaHold("expansion_quota_unconfirmed_or_insufficient")
+        self.expansion=True
+        bump(self.counts,"expansion_quota_confirmed")
     def get(self,path,params):
+        if self.blocked:raise QuotaHold("quota_unconfirmed_or_insufficient")
+        try:return self._get(path,params)
+        except QuotaHold as exc:
+            if str(exc)!="request_budget_exhausted":self.blocked=True
+            raise
+    def _get(self,path,params):
         if path not in ("news","details"):raise QuotaHold("invalid_api_path")
         used=self.counts.get("api_requests",0)
-        if used>=MAX_API_REQUESTS:raise QuotaHold("request_budget_exhausted")
+        limit=MAX_API_REQUESTS if self.expansion else BASE_API_REQUESTS
+        if used>=limit:raise QuotaHold("request_budget_exhausted")
         if used and (self.remaining is None or self.remaining<MAX_API_REQUESTS-used+QUOTA_RESERVE):raise QuotaHold("quota_unconfirmed_or_insufficient")
         time.sleep(max(0,1.05-(time.monotonic()-self.last)))
         req=urllib.request.Request("https://api.freenewsapi.io/v1/"+path+"?"+urllib.parse.urlencode(params),headers={"x-api-key":self.key,"Accept":"application/json"})
@@ -103,7 +121,8 @@ class QuotaSafeFeed:
             with self.opener.open(req,timeout=35) as resp:
                 if getattr(resp,"status",0)!=200:raise QuotaHold("feed_access_uncertain")
                 rem=daily_remaining(resp.headers)
-                if rem is None and self.remaining is None:raise QuotaHold("daily_quota_header_missing")
+                self.last_explicit=rem is not None
+                if rem is None and (self.remaining is None or self.expansion):raise QuotaHold("daily_quota_header_missing")
                 self.remaining=rem if rem is not None else self.remaining-1
                 self.counts["daily_quota_confirmed"]=1
                 if self.remaining<MAX_API_REQUESTS-self.counts["api_requests"]+QUOTA_RESERVE:raise QuotaHold("daily_quota_insufficient")
@@ -155,11 +174,22 @@ def public_publisher_url(url):
         return bool(ips) and all(ipaddress.ip_address(x).is_global for x in ips)
     except (ValueError,OSError):return False
 
-def verify_source_page(story):
+def canonical_url_key(url):
+    try:
+        p=urllib.parse.urlsplit(url)
+        query=urllib.parse.urlencode(sorted((k,v) for k,v in urllib.parse.parse_qsl(p.query,keep_blank_values=True) if not k.lower().startswith("utm_") and k.lower() not in {"fbclid","gclid"}))
+        return urllib.parse.urlunsplit((p.scheme.lower(),(p.hostname or "").lower().removeprefix("www."),p.path or "/",query,""))
+    except (ValueError,TypeError):return ""
+
+def verify_source_page(story,seen_urls=None):
     """Fetch public HTTPS HTML text only; validate each redirect and MIME before reading."""
     url=story["url"];opener=urllib.request.build_opener(q.NoRedirect());raw=None;final=None
     for _ in range(3):
         if not public_publisher_url(url):return {"verified":False}
+        key=canonical_url_key(url)
+        if seen_urls is not None:
+            if not key or key in seen_urls:return {"verified":False,"duplicate_url":True}
+            seen_urls.add(key)
         try:
             req=urllib.request.Request(url,headers={"User-Agent":news.make_reel.UA,"Accept":"text/html,application/xhtml+xml"})
             with opener.open(req,timeout=25) as r:
@@ -302,6 +332,12 @@ OFFICIAL_TEXT_FEEDS=(
     ("UK Parliament","https://bills.parliament.uk/rss/publicbills.rss","parliament.uk","politics"),
 )
 
+EXPANSION_OFFICIAL_FEEDS=(
+    ("India Press Information Bureau","https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1","pib.gov.in","world"),
+    ("Reserve Bank of India","https://rbi.org.in/pressreleases_rss.xml","rbi.org.in","business"),
+    ("Federal Reserve Board","https://www.federalreserve.gov/feeds/press_all.xml","federalreserve.gov","business"),
+)
+
 def same_event_prefilter(primary,candidate):
     """A discovery prefilter, never identity approval. Reject conflicting explicit anchors."""
     a=str(primary.get("head") or primary.get("title") or "")
@@ -353,9 +389,9 @@ def parse_official_feed(raw,publisher,domain,topic,now):
         seen.add(link);out.append({"title":title,"url":link,"publisher":publisher,"published_at":when.isoformat(),"topic":topic,"source_kind":"official_text_rss","official_domain":domain})
     return out
 
-def fetch_official_metadata(counts):
+def fetch_official_metadata(counts,feeds=OFFICIAL_TEXT_FEEDS):
     out=[];now=news._now();opener=urllib.request.build_opener(q.NoRedirect())
-    for publisher,url,domain,topic in OFFICIAL_TEXT_FEEDS:
+    for publisher,url,domain,topic in feeds:
         bump(counts,"official_feed_requests")
         current=url;raw=None
         for _ in range(2):  # same official domain redirect only, not a retry on rejection
@@ -376,12 +412,13 @@ def fetch_official_metadata(counts):
         out.extend(rows);bump(counts,"official_feed_entries",len(rows))
     return out
 
-def fetch_official_record(candidate,counts):
+def fetch_official_record(candidate,counts,seen_urls=None):
     if counts.get("official_article_attempts",0)>=MAX_OFFICIAL_ARTICLE_ATTEMPTS:return None
     bump(counts,"official_article_attempts")
     if not official_domain(candidate.get("url"),candidate.get("official_domain","")):return None
     story=dict(candidate,incipit="",body="")
-    verify=verify_source_page(story)
+    verify=verify_source_page(story,seen_urls)
+    if verify.get("duplicate_url"):bump(counts,"publisher_url_duplicate_skipped")
     if not verify.get("verified") or not official_domain(verify.get("final_url"),candidate["official_domain"]):return None
     story["verification"]=verify
     if len(verify.get("verified_context",[]))<2:return None
@@ -463,7 +500,7 @@ def distribution_counts(items,prefix):
         out[prefix+"_"+name+"_with_2"]=sum(n==2 for n in counter.values())
         out[prefix+"_"+name+"_with_3_plus"]=sum(n>=3 for n in counter.values())
     return out
-def _fetch_record(candidate,counts,api,phase):
+def _fetch_record(candidate,counts,api,phase,seen_urls=None):
     bump(counts,"detail_attempts")
     bump(counts,"primary_detail_attempts" if phase=="primary" else "secondary_detail_attempts")
     try:
@@ -474,7 +511,8 @@ def _fetch_record(candidate,counts,api,phase):
             incipit=news.clean_incipit(d.get("incipit") or ""),
             url=str(d.get("original_url") or "").strip(),body=str(d.get("body") or "")[:6000])
         if not v.safe_url(story["url"]):return None
-        verify=verify_source_page(story)
+        verify=verify_source_page(story,seen_urls)
+        if verify.get("duplicate_url"):bump(counts,"publisher_url_duplicate_skipped")
         if not verify.get("verified") or not v.safe_url(verify.get("final_url")):return None
         story["verification"]=verify
         context=[c for c in verify.get("verified_context",[]) if c.get("verified") is True and c.get("source_field")=="publisher_page"]
@@ -547,20 +585,21 @@ def choose_pair_group(groups,remaining,selected):
                 any(x.get("source_kind")=="official_text_rss" for x in group),p["official_hint"],len(p["publishers"]),p["score"],-gid)
     return max(eligible,key=key)
 
-def fetch_candidate(candidate,counts,api,phase,attempted,*,pair_phase=False):
+def fetch_candidate(candidate,counts,api,phase,attempted,*,pair_phase=False,expansion=False,seen_urls=None):
     key=candidate_key(candidate)
     if not key or key in attempted:return None
     is_official=candidate.get("source_kind")=="official_text_rss"
     if is_official:
-        if counts.get("official_article_attempts",0)>=MAX_OFFICIAL_ARTICLE_ATTEMPTS:return None
+        if counts.get("official_article_attempts",0)>=(MAX_OFFICIAL_ARTICLE_ATTEMPTS if expansion else BASE_OFFICIAL_ARTICLE_ATTEMPTS):return None
     else:
-        if counts.get("detail_attempts",0)>=MAX_DETAIL_ATTEMPTS or counts.get("api_requests",0)>=MAX_API_REQUESTS:return None
+        if counts.get("detail_attempts",0)>=(MAX_DETAIL_ATTEMPTS if expansion else BASE_DETAIL_ATTEMPTS) or counts.get("api_requests",0)>=(MAX_API_REQUESTS if expansion else BASE_API_REQUESTS):return None
         if pair_phase and counts.get("pair_api_detail_attempts",0)>=PAIR_DETAIL_LIMIT:return None
     attempted.add(key)
-    if is_official:return fetch_official_record(candidate,counts)
-    if pair_phase:bump(counts,"pair_api_detail_attempts")
+    if is_official:return fetch_official_record(candidate,counts,seen_urls)
+    if expansion:bump(counts,"expansion_detail_attempts")
+    elif pair_phase:bump(counts,"pair_api_detail_attempts")
     else:bump(counts,"singleton_api_detail_attempts")
-    return _fetch_record(candidate,counts,api,phase)
+    return _fetch_record(candidate,counts,api,phase,seen_urls)
 
 def primary_group(record,gid,groups,selected,counts):
     rank=len(selected)+1
@@ -599,6 +638,113 @@ def registry_counts(selected,counts):
     counts["secondary_candidate_groups"]=sum(bool(g["secondary"]) for g in selected)
     counts["secondary_groups_with_multiple_candidates"]=sum(len(g["secondary"])>1 for g in selected)
 
+def registry_ready(selected,counts,*,target=MIN_SECONDARY_CANDIDATE_GROUPS):
+    registry_counts(selected,counts)
+    return (len(selected)>=10 and counts["secondary_candidate_groups"]>=target and counts["primary_category_slots"]>=10
+        and counts["primary_scene_slots"]>=10 and counts["primary_unique_publishers"]>=10 and counts["primary_scene_count"]>=4)
+
+def merge_expansion_metadata(groups,rows,used):
+    for row in rows:
+        k=candidate_key(row)
+        if not k or k in used:continue
+        used.add(k)
+        matches=[j for j,g in enumerate(groups) if same_event_prefilter(g[0],row)]
+        if len(matches)==1:groups[matches[0]].append(row)
+        elif not matches:groups.append([row])
+
+def expand_registry(groups,selected,attempted,seen_urls,queried,query_keys,used,counts,api,checkpoint):
+    """Spend additional confirmed-free quota only after base acquisition falls short."""
+    if registry_ready(selected,counts,target=TARGET_PAIRED_GROUPS):return
+    api.begin_expansion()  # raises before any additional request on quota uncertainty
+    bump(counts,"expansion_started")
+    counts["base_verified_pair_groups"]=counts["secondary_candidate_groups"]
+    counts["base_api_requests"]=counts["api_requests"]
+    extra_official=fetch_official_metadata(counts,EXPANSION_OFFICIAL_FEEDS)
+    merge_expansion_metadata(groups,extra_official,used)
+    frequency=Counter(token for group in groups for row in group for token in title_tokens(row.get("title","")))
+    remaining=set(range(len(groups)))-queried
+    existing={g["group_id"]:g for g in selected}
+    cats=Counter(g["item"]["category"] for g in selected if g["secondary"])
+    scenes=Counter(g["item"]["visual_scene"] for g in selected if g["secondary"])
+    # Reverse-search unused official titles and confirmed primaries lacking an
+    # independent source; never query the same event or exact term tuple twice.
+    while remaining and counts.get("expansion_title_queries",0)<EXPANSION_QUERY_LIMIT and counts.get("api_requests",0)<MAX_API_REQUESTS:
+        if MAX_API_REQUESTS-counts["api_requests"]<=2*(TARGET_PAIRED_GROUPS-counts.get("secondary_candidate_groups",0))+8:break
+        def key(gid):
+            p=group_profile(groups[gid]);g=existing.get(gid)
+            return (bool(g and not g["secondary"]),any(x.get("source_kind")=="official_text_rss" for x in groups[gid]),
+                cats[p["category"]]==0,scenes[p["scene"]]==0,not metadata_pairs(groups[gid]),p["official_hint"],p["score"],-gid)
+        gid=max(remaining,key=key);remaining.remove(gid);queried.add(gid)
+        group=groups[gid]
+        if gid in existing and existing[gid]["secondary"]:continue
+        anchor=max(group,key=lambda x:(x.get("source_kind")=="official_text_rss",official_name_hint(x.get("publisher")),news._score(x)))
+        keys=event_query_terms(anchor["title"],frequency,limit=3)
+        qkey=tuple(sorted(keys))
+        if len(keys)<3 or qkey in query_keys:continue
+        query_keys.add(qkey)
+        bump(counts,"expansion_title_queries")
+        if anchor.get("source_kind")=="official_text_rss":bump(counts,"expansion_official_reverse_queries")
+        rows=api.get("news",{"language":"en","in_title":" ".join(keys),"offset":0})
+        if not isinstance(rows,list):raise QuotaHold("feed_listing_schema_uncertain")
+        for candidate in listing_items(rows,anchor.get("topic","world")):
+            k=candidate_key(candidate)
+            if k in used or not same_event_prefilter(anchor,candidate):continue
+            matches=[j for j,g in enumerate(groups) if same_event_prefilter(g[0],candidate)]
+            if matches!=[gid]:continue
+            used.add(k);group.append(candidate)
+        checkpoint("secondary_collection")
+    counts["expanded_metadata_paired_groups"]=sum(bool(metadata_pairs(g)) for g in groups)
+    # First, add NEW independent candidates to already verified primaries; no
+    # recapture of canonical source URLs or duplicate previously attempted API IDs.
+    pending=[g for g in selected if not g["secondary"]]
+    pending.sort(key=lambda g:(cats[g["item"]["category"]]==0,scenes[g["item"]["visual_scene"]]==0,g["item"].get("registry_score",0)),reverse=True)
+    for group in pending:
+        if registry_ready(selected,counts,target=TARGET_PAIRED_GROUPS):break
+        if counts["api_requests"]>=MAX_API_REQUESTS:break
+        rows=discovery_rows(group["item"],groups[group["group_id"]])
+        rows=sorted([x for x in rows if candidate_key(x) not in attempted],key=lambda x:(x.get("source_kind")=="official_text_rss",official_name_hint(x.get("publisher")),len(title_tokens(group["item"]["head"])&title_tokens(x["title"]))),reverse=True)
+        for candidate in rows[:2]:
+            record=fetch_candidate(candidate,counts,api,"secondary",attempted,expansion=True,seen_urls=seen_urls)
+            if record and append_secondary(group,record,counts):break
+        registry_counts(selected,counts);checkpoint("secondary_collection")
+    # Then genuinely new event groups with independent metadata pair opportunities.
+    remaining=set(range(len(groups)))-{g["group_id"] for g in selected}
+    while remaining and len(selected)<EXPANSION_MAX_GROUPS and counts["api_requests"]<MAX_API_REQUESTS and not registry_ready(selected,counts,target=TARGET_PAIRED_GROUPS):
+        gid=choose_pair_group(groups,remaining,selected)
+        if gid is None:break
+        remaining.remove(gid);group=groups[gid]
+        viable={candidate_key(x) for pair in metadata_pairs(group) for x in pair}
+        primary=None
+        for candidate in [x for x in primary_candidates(group,[g["item"] for g in selected]) if candidate_key(x) in viable and candidate_key(x) not in attempted][:2]:
+            record=fetch_candidate(candidate,counts,api,"primary",attempted,expansion=True,seen_urls=seen_urls)
+            if record:
+                primary=primary_group(record,gid,groups,selected,counts)
+                if primary is not None:break
+        if primary is None:continue
+        selected.append(primary)
+        rows=discovery_rows(primary["item"],group)
+        rows=sorted([x for x in rows if candidate_key(x) not in attempted],key=lambda x:(x.get("source_kind")=="official_text_rss",official_name_hint(x.get("publisher")),len(title_tokens(primary["item"]["head"])&title_tokens(x["title"]))),reverse=True)
+        for candidate in rows[:2]:
+            record=fetch_candidate(candidate,counts,api,"secondary",attempted,expansion=True,seen_urls=seen_urls)
+            if record and append_secondary(primary,record,counts):break
+        registry_counts(selected,counts);checkpoint("secondary_collection")
+    # If independent opportunities exist but diversity is short, use only remaining
+    # budget for a few unused, diverse standalone primaries. No additional retry.
+    while remaining and len(selected)<EXPANSION_MAX_GROUPS and counts["api_requests"]<MAX_API_REQUESTS and not registry_ready(selected,counts):
+        gid=choose_intake_group(groups,remaining,[g["item"] for g in selected])
+        if gid is None:break
+        remaining.remove(gid)
+        for candidate in [x for x in primary_candidates(groups[gid],[g["item"] for g in selected]) if candidate_key(x) not in attempted][:2]:
+            record=fetch_candidate(candidate,counts,api,"primary",attempted,expansion=True,seen_urls=seen_urls)
+            if record:
+                primary=primary_group(record,gid,groups,selected,counts)
+                if primary is not None:selected.append(primary);break
+        registry_counts(selected,counts);checkpoint("primary_collection")
+    registry_counts(selected,counts)
+    counts["expanded_verified_pair_groups"]=counts["secondary_candidate_groups"]
+    counts["expansion_api_requests"]=counts["api_requests"]-counts["base_api_requests"]
+    checkpoint("secondary_collection")
+
 def collect_registry(path,counts=None,checkpoint=lambda phase:None):
     if counts is None:counts={}
     api=QuotaSafeFeed(counts)
@@ -610,12 +756,15 @@ def collect_registry(path,counts=None,checkpoint=lambda phase:None):
     checkpoint("feed_listing")
     frequency=Counter(token for row in pool+official for token in title_tokens(row.get("title","")))
     used={candidate_key(x) for g in groups for x in g}
+    queried=set();query_keys=set();seen_urls=set()
     for gid in choose_anchor_groups(groups):
         if counts.get("targeted_title_queries",0)>=TARGETED_DISCOVERY_LIMIT or not can_target_discovery(counts):break
         group=groups[gid]
         anchor=max(group,key=lambda x:(x.get("source_kind")=="official_text_rss",official_name_hint(x.get("publisher")),news._score(x)))
         keys=event_query_terms(anchor["title"],frequency,limit=3)
-        if len(keys)<3:continue
+        qkey=tuple(sorted(keys))
+        if len(keys)<3 or qkey in query_keys:continue
+        queried.add(gid);query_keys.add(qkey)
         bump(counts,"targeted_title_queries");bump(counts,"targeted_distinct_primary_titles")
         if anchor.get("source_kind")=="official_text_rss":bump(counts,"official_reverse_queries")
         rows=api.get("news",{"language":"en","in_title":" ".join(keys),"offset":0})
@@ -632,8 +781,6 @@ def collect_registry(path,counts=None,checkpoint=lambda phase:None):
     counts["secondary_discovery_candidate_sources"]=sum(len(g) for g in groups if metadata_pairs(g))
     counts["metadata_paired_groups_after_discovery"]=counts["secondary_discovery_candidate_groups"]
     counts["detail_attempts_before_discovery"]=counts.get("detail_attempts",0)
-    if counts["secondary_discovery_candidate_groups"]<MIN_SECONDARY_CANDIDATE_GROUPS:
-        raise QuotaHold("source_registry_insufficient_for_enrichment")
     # Verify matched pairs first, not a set of primary stories selected in ignorance of corroboration.
     selected=[];attempted=set();remaining=set(range(len(groups)))
     while remaining and counts.get("pair_api_detail_attempts",0)<PAIR_DETAIL_LIMIT and sum(bool(g["secondary"]) for g in selected)<TARGET_PAIRED_GROUPS:
@@ -643,7 +790,7 @@ def collect_registry(path,counts=None,checkpoint=lambda phase:None):
         viable={candidate_key(x) for pair in metadata_pairs(group) for x in pair}
         primary=None
         for candidate in [x for x in primary_candidates(group,[g["item"] for g in selected]) if candidate_key(x) in viable][:2]:
-            record=fetch_candidate(candidate,counts,api,"primary",attempted,pair_phase=True)
+            record=fetch_candidate(candidate,counts,api,"primary",attempted,pair_phase=True,seen_urls=seen_urls)
             if record:
                 primary=primary_group(record,gid,groups,selected,counts)
                 if primary is not None:break
@@ -653,18 +800,18 @@ def collect_registry(path,counts=None,checkpoint=lambda phase:None):
         rows=discovery_rows(primary["item"],group)
         rows.sort(key=lambda x:(x.get("source_kind")=="official_text_rss",official_name_hint(x.get("publisher")),len(title_tokens(primary["item"]["head"])&title_tokens(x["title"]))),reverse=True)
         for candidate in [x for x in rows if candidate_key(x) not in attempted][:2]:
-            record=fetch_candidate(candidate,counts,api,"secondary",attempted,pair_phase=True)
+            record=fetch_candidate(candidate,counts,api,"secondary",attempted,pair_phase=True,seen_urls=seen_urls)
             if record and append_secondary(primary,record,counts):break
         registry_counts(selected,counts);checkpoint("secondary_collection")
     counts["verified_paired_groups_before_singletons"]=sum(bool(g["secondary"]) for g in selected)
     # Preserve at least 10 API details for diverse standalone primaries; don't waste them
     # trying to force a second source for a topic that cannot be corroborated.
-    while remaining and len(selected)<MAX_GROUPS and counts.get("detail_attempts",0)<MAX_DETAIL_ATTEMPTS:
+    while remaining and len(selected)<MAX_GROUPS and counts.get("detail_attempts",0)<BASE_DETAIL_ATTEMPTS:
         gid=choose_intake_group(groups,remaining,[g["item"] for g in selected])
         if gid is None:break
         remaining.remove(gid);group=groups[gid]
         for candidate in primary_candidates(group,[g["item"] for g in selected])[:2]:
-            record=fetch_candidate(candidate,counts,api,"primary",attempted)
+            record=fetch_candidate(candidate,counts,api,"primary",attempted,seen_urls=seen_urls)
             if not record:continue
             primary=primary_group(record,gid,groups,selected,counts)
             if primary is not None:selected.append(primary);break
@@ -673,15 +820,17 @@ def collect_registry(path,counts=None,checkpoint=lambda phase:None):
     # source to a verified group; no repeated request for any attempted source.
     plans={g["item"]["rank"]:[x for x in discovery_rows(g["item"],groups[g["group_id"]]) if candidate_key(x) not in attempted] for g in selected}
     while True:
-        group,candidate=choose_secondary_fetch_group(selected,plans,counts.get("detail_attempts",0)<MAX_DETAIL_ATTEMPTS and counts.get("api_requests",0)<MAX_API_REQUESTS,counts.get("official_article_attempts",0)<MAX_OFFICIAL_ARTICLE_ATTEMPTS)
+        group,candidate=choose_secondary_fetch_group(selected,plans,counts.get("detail_attempts",0)<BASE_DETAIL_ATTEMPTS and counts.get("api_requests",0)<BASE_API_REQUESTS,counts.get("official_article_attempts",0)<BASE_OFFICIAL_ARTICLE_ATTEMPTS)
         if group is None:break
         plans[group["item"]["rank"]].remove(candidate)
-        record=fetch_candidate(candidate,counts,api,"secondary",attempted)
+        record=fetch_candidate(candidate,counts,api,"secondary",attempted,seen_urls=seen_urls)
         if record:append_secondary(group,record,counts)
         registry_counts(selected,counts);checkpoint("secondary_collection")
     registry_counts(selected,counts)
-    if len(selected)<10 or counts["secondary_candidate_groups"]<MIN_SECONDARY_CANDIDATE_GROUPS or counts["primary_category_slots"]<10 or counts["primary_scene_slots"]<10 or counts["primary_unique_publishers"]<10 or counts["primary_scene_count"]<4:
-        raise QuotaHold("source_registry_insufficient_for_enrichment")
+    counts["base_verified_pair_groups"]=counts["secondary_candidate_groups"]
+    counts["base_api_requests"]=counts["api_requests"]
+    expand_registry(groups,selected,attempted,seen_urls,queried,query_keys,used,counts,api,checkpoint)
+    if not registry_ready(selected,counts):raise QuotaHold("source_registry_insufficient_for_enrichment")
     data={"counts":counts,"groups":selected}
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(data,ensure_ascii=False));os.chmod(path,0o600)

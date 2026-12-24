@@ -38,7 +38,10 @@ COUNT_KEYS.update({
     "official_feed_requests","official_feed_unavailable","official_feed_entries","official_article_attempts",
     "official_verified_source_pages","official_secondary_candidates",
     "metadata_paired_groups_before_discovery","metadata_paired_groups_after_discovery","detail_attempts_before_discovery",
-    "official_reverse_queries","pair_api_detail_attempts","singleton_api_detail_attempts","verified_paired_groups_before_singletons"
+    "official_reverse_queries","pair_api_detail_attempts","singleton_api_detail_attempts","verified_paired_groups_before_singletons",
+    "expansion_started","expansion_quota_confirmed","expansion_title_queries","expansion_official_reverse_queries",
+    "expanded_metadata_paired_groups","base_verified_pair_groups","base_api_requests","expanded_verified_pair_groups",
+    "expansion_api_requests","expansion_detail_attempts","publisher_url_duplicate_skipped"
 })
 STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","scene_balance","lead_quality",
     "unverified_article","missing_rights_metadata","invalid_evidence","unverified_enrichment",
@@ -47,7 +50,7 @@ STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","s
     "duplicate_fact","sparse_story","sparse_lead","insufficient_aggregate_evidence"}
 HOLDS={"in_progress","collection_summary_unavailable","proof_summary_unavailable","feed_access_missing",
     "invalid_api_path","request_budget_exhausted","quota_unconfirmed_or_insufficient","feed_access_uncertain",
-    "daily_quota_header_missing","daily_quota_insufficient","monthly_quota_insufficient","feed_schema_uncertain",
+    "daily_quota_header_missing","expansion_quota_unconfirmed_or_insufficient","daily_quota_insufficient","monthly_quota_insufficient","feed_schema_uncertain",
     "feed_access_or_quota_denied","feed_http_uncertain","feed_listing_schema_uncertain","feed_detail_schema_uncertain",
     "source_registry_insufficient_for_enrichment","no_feasible_verified_enriched_ten","no_feasible_potential_ten",
     "cross_story_identity_rejected","bounded_source_proof_error","offline_deadline","offline_namespace_required"}

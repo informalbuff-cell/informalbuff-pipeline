@@ -320,7 +320,7 @@ def test_preselect_pairs_before_any_detail_and_fill_distinct_groups(monkeypatch,
     def fake_pool(api):
         api.counts.update(api_requests=21,initial_listing_requests=21,daily_quota_confirmed=1)
         return pool
-    def fake_detail(candidate,counts,api,phase):
+    def fake_detail(candidate,counts,api,phase,seen_urls=None):
         events.append(phase)
         e.bump(counts,"api_requests");e.bump(counts,"detail_attempts");e.bump(counts,"primary_detail_attempts" if phase=="primary" else "secondary_detail_attempts")
         e.bump(counts,"verified_source_pages")
@@ -329,7 +329,7 @@ def test_preselect_pairs_before_any_detail_and_fill_distinct_groups(monkeypatch,
         return dict(candidate,incipit="",body="",url=url,verification={"verified":True,"verified_context":context,"verified_at":"2026-12-24T10:00:00Z","final_url":url,"title_match":1})
     monkeypatch.setattr(e,"QuotaSafeFeed",FakeAPI)
     monkeypatch.setattr(e,"fetch_pool",fake_pool)
-    monkeypatch.setattr(e,"fetch_official_metadata",lambda counts:[])
+    monkeypatch.setattr(e,"fetch_official_metadata",lambda counts,*args:[])
     monkeypatch.setattr(e,"_fetch_record",fake_detail)
     monkeypatch.setattr(e.news,"_score",lambda x:x.get("score",0))
     counts=e.collect_registry(tmp_path/"registry.json")
@@ -342,3 +342,138 @@ def test_preselect_pairs_before_any_detail_and_fill_distinct_groups(monkeypatch,
     assert counts["detail_attempts"]<=32 and counts["api_requests"]<=65
     assert counts["primary_source_groups"]>=10
     assert counts["primary_category_slots"]>=10 and counts["primary_scene_slots"]>=10
+
+def test_adaptive_quota_cap_and_explicit_reserve(monkeypatch):
+    monkeypatch.setenv("FREENEWSAPI_KEY","synthetic-credential")
+    monkeypatch.setattr(e.time,"sleep",lambda _:None)
+    assert e.BASE_API_REQUESTS==65 and e.MAX_API_REQUESTS==120 and e.QUOTA_RESERVE==1000
+    counts={"api_requests":65}
+    f=e.QuotaSafeFeed(counts);f.remaining=5000;f.last_explicit=True
+    with pytest.raises(e.QuotaHold,match="request_budget_exhausted"):f.get("news",{})
+    assert counts["api_requests"]==65
+    f.begin_expansion()
+    assert f.expansion and counts["expansion_quota_confirmed"]==1
+    counts["api_requests"]=120
+    with pytest.raises(e.QuotaHold,match="request_budget_exhausted"):f.get("news",{})
+    assert counts["api_requests"]==120
+
+@pytest.mark.parametrize("explicit,remaining",[(False,5000),(True,1054),(False,None)])
+def test_expansion_stops_before_request_if_quota_ambiguous_or_low(monkeypatch,explicit,remaining):
+    monkeypatch.setenv("FREENEWSAPI_KEY","synthetic-credential")
+    counts={"api_requests":65}
+    f=e.QuotaSafeFeed(counts);f.last_explicit=explicit;f.remaining=remaining
+    with pytest.raises(e.QuotaHold,match="expansion_quota_unconfirmed_or_insufficient"):f.begin_expansion()
+    assert counts["api_requests"]==65 and f.blocked and not f.expansion
+
+def test_expansion_missing_header_and_429_latch_no_retry(monkeypatch):
+    monkeypatch.setenv("FREENEWSAPI_KEY","synthetic-credential")
+    monkeypatch.setattr(e.time,"sleep",lambda _:None)
+    class Response:
+        status=200;headers={}
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+    class Missing:
+        def open(self,req,timeout):return Response()
+    class Denied:
+        def open(self,req,timeout):raise e.urllib.error.HTTPError(req.full_url,429,"rate limited",{},None)
+    for opener,reason in [(Missing(),"daily_quota_header_missing"),(Denied(),"feed_access_or_quota_denied")]:
+        counts={"api_requests":65};f=e.QuotaSafeFeed(counts);f.last_explicit=True;f.remaining=4000
+        f.opener=opener;f.begin_expansion()
+        with pytest.raises(e.QuotaHold,match=reason):f.get("news",{})
+        assert counts["api_requests"]==66 and f.blocked
+        with pytest.raises(e.QuotaHold,match="quota_unconfirmed_or_insufficient"):f.get("news",{})
+        with pytest.raises(e.QuotaHold,match="expansion_quota_unconfirmed_or_insufficient"):f.begin_expansion()
+        assert counts["api_requests"]==66
+
+def test_publisher_canonical_url_dedup_before_html_network(monkeypatch):
+    url="https://www.example.org/article?b=2&a=1&utm_source=test"
+    key=e.canonical_url_key(url)
+    assert key==e.canonical_url_key("https://example.org/article?a=1&b=2")
+    monkeypatch.setattr(e,"public_publisher_url",lambda u:True)
+    class DenyNetwork:
+        def open(self,*a,**k):pytest.fail("duplicate publisher source must not be fetched")
+    monkeypatch.setattr(e.urllib.request,"build_opener",lambda *a:DenyNetwork())
+    value=e.verify_source_page({"url":url},seen_urls={key})
+    assert value=={"verified":False,"duplicate_url":True}
+
+@pytest.mark.parametrize('expand_pairs',[True,False])
+def test_adaptive_expansion_adds_new_pairs_not_repeated_calls(monkeypatch,tmp_path,expand_pairs):
+    titles=[
+        ("Australia flood warning river rainfall","environment"),("Parliament approves election legislation budget","politics"),
+        ("NASA spacecraft satellite research launches","science"),("Hospital vaccine medical guidance announced","health"),
+        ("Power grid electricity outage reported","business"),("Airport flight transport disruption reported","world"),
+        ("iPhone security update fixes vulnerability","technology"),("Film festival announces cultural programme","culture"),
+        ("Central bank interest rate decision","business"),("Court referendum constitutional ruling announced","politics"),
+        ("Scientists study optical tweezer molecules","science"),("Railway train transit extension announced","world"),
+        ("Smart TV webOS redesigned interface","technology"),("Weather cyclone rainfall forecast warning","environment"),
+        ("Hospital patient medical policy announced","health"),("Wind energy renewable power supply","business"),
+        ("Public protest demonstration reported downtown","world"),("Gaming console video game release","technology"),
+        ("Oil tanker port shipping service","world"),("Rare earth semiconductor export ban","technology"),
+        ("Space telescope planet observations confirmed","science"),("Railway terminal transport service reopened","world"),
+        ("Regional vaccine hospital medical approval","health"),("New electricity power station unveiled","business"),
+        ("New phone software patch Android","technology"),("Flood wildfire warning northern provinces","environment"),
+        ("Supreme court judicial referendum reviewed","politics"),("Financial market tariff inflation report","business")]
+    pool=[]
+    for i,(title,topic) in enumerate(titles):
+        for j in range(2 if i<5 else 1):
+            pool.append({"uuid":f"{i}-{j}","title":title+(" update" if j else ""),"publisher":f"Outlet {i}-{j}","published_at":"2026-12-24T08:00:00Z","topic":topic,"score":100-i})
+    calls=[];attempts=set()
+    class FakeAPI:
+        def __init__(self,counts):self.counts=counts;self.expansion=False
+        def begin_expansion(self):
+            self.expansion=True
+            e.bump(self.counts,"expansion_quota_confirmed")
+        def get(self,path,params):
+            assert path=="news" and "in_title" in params
+            e.bump(self.counts,"api_requests");calls.append(tuple(sorted(params["in_title"].split())))
+            if not self.expansion or not expand_pairs:return []
+            keys=set(params["in_title"].split())
+            candidates=[]
+            for i,(title,topic) in enumerate(titles):
+                if i<5 or not keys<=e.title_tokens(title):continue
+                candidates.append({"uuid":f"{i}-new","title":title+" update","publisher":f"Independent {i}","published_at":"2026-12-24T09:00:00Z","topic":topic,"score":90-i})
+            return candidates
+    def fake_pool(api):
+        api.counts.update(api_requests=21,initial_listing_requests=21,daily_quota_confirmed=1)
+        return pool
+    def fake_detail(candidate,counts,api,phase,seen_urls=None):
+        ident=candidate["uuid"]
+        assert ident not in attempts
+        attempts.add(ident)
+        e.bump(counts,"api_requests");e.bump(counts,"detail_attempts");e.bump(counts,"primary_detail_attempts" if phase=="primary" else "secondary_detail_attempts")
+        e.bump(counts,"verified_source_pages")
+        url="https://publisher-"+ident+".example/article"
+        context=[{"text":f"Confirmed factual context {ident} statement {k} about the relevant topic.","verified":True,"source_field":"publisher_page"} for k in range(4)]
+        return dict(candidate,incipit="",body="",url=url,verification={"verified":True,"verified_context":context,"verified_at":"2026-12-24T10:00:00Z","final_url":url,"title_match":1})
+    monkeypatch.setattr(e,"QuotaSafeFeed",FakeAPI)
+    monkeypatch.setattr(e,"fetch_pool",fake_pool)
+    monkeypatch.setattr(e,"fetch_official_metadata",lambda counts,*args:[])
+    monkeypatch.setattr(e,"listing_items",lambda rows,topic:rows)
+    monkeypatch.setattr(e,"_fetch_record",fake_detail)
+    monkeypatch.setattr(e.news,"_score",lambda x:x.get("score",0))
+    counts={}
+    if expand_pairs:
+        e.collect_registry(tmp_path/"registry.json",counts)
+        assert counts["expanded_verified_pair_groups"]>=8 and counts["secondary_candidate_groups"]>=8
+        assert (tmp_path/"registry.json").exists()
+    else:
+        with pytest.raises(e.QuotaHold,match="source_registry_insufficient_for_enrichment"):
+            e.collect_registry(tmp_path/"registry.json",counts)
+        assert counts["expanded_verified_pair_groups"]==5 and counts["secondary_candidate_groups"]==5
+        assert not (tmp_path/"registry.json").exists()
+    assert counts["base_verified_pair_groups"]==5 and counts["base_api_requests"]<=65
+    assert counts["expansion_started"]==1
+    assert counts["expansion_title_queries"]<=20 and len(calls)==len(set(calls))
+    assert counts["api_requests"]<=120 and counts["api_requests"]>counts["base_api_requests"]
+    assert len(attempts)==counts["detail_attempts"]
+    assert counts["primary_category_slots"]>=10
+
+def test_no_expansion_if_base_target_and_diversity_ready():
+    selected=[]
+    for i in range(10):
+        selected.append({"item":{"category":f"C{i//2}","visual_scene":f"S{i//2}","publisher":f"Publisher {i}","secondary_opportunity":i<8},"secondary":[{}] if i<8 else []})
+    class NoAPI:
+        def begin_expansion(self):pytest.fail("ready base must not expand")
+    counts={"api_requests":65}
+    e.expand_registry([],selected,set(),set(),set(),set(),set(),counts,NoAPI(),lambda phase:None)
+    assert counts.get("expansion_started",0)==0 and counts["secondary_candidate_groups"]==8
