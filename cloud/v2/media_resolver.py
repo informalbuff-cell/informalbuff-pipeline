@@ -92,7 +92,13 @@ def _relevant(terms: list[str], result: dict) -> bool:
     if not terms:
         return False
     toks = _tokens(_both_text(result))
+    title_toks = _tokens(str(result.get("title") or ""))
     hits = [t for t in terms if t.lower() in toks]
+    title_hits = [t for t in terms if t.lower() in title_toks]
+    # At least one query term must be in the asset title itself; this rejects
+    # e.g. an oscilloscope teardown that merely mentions "chip" in its tags.
+    if not title_hits:
+        return False
     if len(terms) >= 3:
         return len(hits) >= 2
     return len(hits) >= max(1, len(terms) - 1)
