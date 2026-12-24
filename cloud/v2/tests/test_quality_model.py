@@ -262,7 +262,14 @@ def test_structured_summary_rejects_repeat_and_short_text():
     item={"rank":1,"head":"City flood warning","verification":{"verified":True},"publisher":"Synthetic","context_sentences":[{"verified":True,"text":"The local agency warned residents about the rising river after heavy rainfall. Officials asked people near low-lying areas to follow updates and avoid roads covered by water. The forecast includes more rain and emergency responders are monitoring the situation. The city published its warning on the municipal website. Residents can check official information before traveling. Local officials said authorities would continue reviewing conditions throughout the day."}]}
     class Model:
         def complete(self,system,payload,max_tokens,schema):
-            assert "sentences" in schema["required"]
-            return {"sentences":["Residents should follow official information about the river and avoid flooded roads."]*5}
+            sentence="Residents should follow official information about the river and avoid flooded roads."
+            return {"sentences":[sentence]*5} if "sentences" in schema["required"] else {"summary":" ".join([sentence]*5)}
     result=q.paraphrase_long(Model(),{"items":[item]},min_words=62)
     assert not result["passed"] and result["rejection_counts"]["repeated_sentence"]==2
+
+def test_summary_rejection_identifies_source_copy_and_new_number():
+    item={"rank":1,"head":"Agency issues flood warning","verification":{"verified":True},"context_sentences":[{"verified":True,"text":"The agency warned residents that rising water levels may affect roads near the city. Officials asked people to follow the forecast."}]}
+    copied="The agency warned residents that rising water levels may affect roads near the city. Officials asked people to follow the forecast. Residents can obtain official updates and assess travel arrangements using current advice from local authorities while the weather warning remains active and officials continue monitoring changing conditions in the region."
+    assert q.original_summary_rejection(copied,item)=="source_copy"
+    # Rejection order is explicit and never emits raw source text.
+    assert q.original_summary_rejection("Too short",item)=="length"
