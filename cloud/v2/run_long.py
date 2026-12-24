@@ -91,7 +91,7 @@ def main() -> int:
         p = model_dir / name
         if not p.exists() or sha256(p) != expected:
             raise SystemExit(f"model check failed: {name}")
-    for name in ("audio_long.py", "render_long.py", "render_live.py", "approved_audio.py", "caption_policy.py"):
+    for name in ("audio_long.py", "render_long.py", "render_live.py", "approved_audio.py", "caption_policy.py", "visual_evidence_plan.py"):
         shutil.copy2(ROOT / name, work / name)
     shutil.copy2(APPROVED / "voice_runtime.py", work / "voice_runtime.py")
     env = os.environ.copy()
@@ -119,7 +119,7 @@ def main() -> int:
             for seg in long_brief["segments"]:
                 if seg["kind"]!="story":continue
                 item=by_rank[seg["rank"]]
-                for key in ("visual_scene","map_countries","media","visual_type","visual_license","visual_attribution","context_sentences"):
+                for key in ("visual_scene","map_countries","facts","fact_atoms","evidence","media","visual_type","visual_license","visual_attribution","context_sentences"):
                     seg[key]=item.get(key)
             (work/"live-brief.json").write_text(json.dumps(live_brief,ensure_ascii=False,indent=2)+"\n")
             (work/"long-brief.json").write_text(json.dumps(long_brief,ensure_ascii=False,indent=2)+"\n")

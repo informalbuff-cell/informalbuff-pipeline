@@ -19,6 +19,7 @@ from functools import lru_cache
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from caption_policy import cover_tagline
+from visual_evidence_plan import derive_plan, draw_illustration
 
 P = pathlib.Path(__file__).resolve().parent
 W, H, FPS = 720, 1280, 30
@@ -605,6 +606,11 @@ SCENE_LABEL = {
 
 
 def draw_scene(im, d, item, p, accent, idx):
+    plan=derive_plan(item)
+    if plan:
+        import sys
+        draw_illustration(im,d,item,p,accent,sys.modules[__name__],plan)
+        return
     scene = item.get("visual_scene") or "generic"
     countries = item.get("map_countries") or []
     if scene in MAP_SCENES and countries and MAP_FEATURES:
@@ -666,6 +672,12 @@ def progress(d, idx, p, source_label, accent):
 
 
 def fact_block(d, item, accent):
+    plan=derive_plan(item)
+    if plan:
+        label="ELECTRIC FERRY" if plan["motif"]=="electric_ferry" else "READING ROOM"
+        text(d,38,742,label,68,"display",accent,644,minsize=40)
+        text(d,40,826,"SOURCE-GROUNDED ILLUSTRATION  •  NOT EVENT FOOTAGE",18,"mono",MUTED,640)
+        return
     facts = item.get("facts") or []
     if facts:
         f = facts[0]

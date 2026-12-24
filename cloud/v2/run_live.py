@@ -187,7 +187,7 @@ def main() -> int:
             raise SystemExit(f"model checksum mismatch {name}: {got}")
     print("[live] Kokoro model hashes verified", flush=True)
 
-    for name in ("audio_live.py", "render_live.py", "approved_audio.py", "caption_policy.py"):
+    for name in ("audio_live.py", "render_live.py", "approved_audio.py", "caption_policy.py", "visual_evidence_plan.py"):
         shutil.copy2(ROOT / name, work / name)
     shutil.copy2(APPROVED / "voice_runtime.py", work / "voice_runtime.py")
     env = os.environ.copy()

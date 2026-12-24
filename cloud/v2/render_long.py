@@ -117,7 +117,7 @@ def wide_illustration(im, d, seg, p, accent, box=(710,110,1235,610)):
     scene=seg.get("visual_scene") or "generic"
     x0,y0,x1,y1=box
     d.rounded_rectangle(box,14,fill=(5,22,32),outline=(62,105,118),width=2)
-    if scene=="generic":
+    if scene=="generic" and not r.derive_plan(seg):
         text(d,x0+22,y0+20,"SOURCE DOSSIER",20,"mono",accent,x1-x0-44)
         text(d,x0+22,y0+60,str(seg.get("publisher") or "Verified source"),30,"bold",WHITE,x1-x0-44,minsize=19)
         d.line((x0+22,y0+105,x1-22,y0+105),fill=(65,105,120),width=2)
@@ -126,7 +126,7 @@ def wide_illustration(im, d, seg, p, accent, box=(710,110,1235,610)):
         text(d,x0+22,y1-36,"VERIFIED CONTEXT  •  NO EVENT FOOTAGE",18,"mono",accent,x1-x0-44)
         return
     # Use the corresponding original short-form scene instead of a repeated abstract motif.
-    portrait=r.make_bg(accent, seg.get("rank") or 1)
+    portrait=r.BGS[(max(1,seg.get("rank") or 1)-1)%len(r.BGS)].copy()
     pd=ImageDraw.Draw(portrait)
     r.draw_scene(portrait,pd,seg,p,accent,seg.get("rank") or 1)
     strip=portrait.crop((0,r.ART_TOP,r.W,r.ART_BOTTOM))
@@ -240,12 +240,14 @@ def main():
         start,end=float(timing["segment_starts"][idx]),float(timing["segment_ends"][idx])
         num=max(1,round((end-start)*FPS))
         line_ids=[j for j,k in enumerate(timing["line_segments"]) if k==idx]
-        bases={}
+        bases={};views={}
         for j in line_ids:
             view=dict(seg)
             if seg["kind"]=="story":
                 # Show the currently narrated sentence, not a dense wall of all article text.
                 view["texts"]=[seg.get("head",""),timing["script"][j]]
+                view["spoken"]=timing["script"][j]
+            views[j]=view
             bases[j]=build_base(view,idx,total_stories,brief)
         base=build_base(seg,idx,total_stories,brief) if not bases else bases[line_ids[0]]
         for i in range(num):
@@ -253,6 +255,12 @@ def main():
             eligible=[j for j in line_ids if float(timing["starts"][j])<=position+.02]
             if eligible:base=bases[eligible[-1]]
             frame=base.copy()
+            # Animate only validated evidence-grounded motifs; other visual paths unchanged.
+            if seg["kind"]=="story" and not seg.get("media") and r.derive_plan(seg):
+                active=views[eligible[-1]] if eligible else (views[line_ids[0]] if line_ids else seg)
+                q=i/max(1,num-1)
+                accent=r.ACC[(max(1,seg.get("rank") or 1)-1)%len(r.ACC)]
+                wide_illustration(frame,ImageDraw.Draw(frame),active,q,accent)
             # Short cross-dissolve between story compositions; no duplicated article media.
             if previous is not None and i<8:
                 frame=Image.blend(previous,frame,(i+1)/8)
