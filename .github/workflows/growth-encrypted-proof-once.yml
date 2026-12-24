@@ -1,0 +1,87 @@
+name: growth-encrypted-proof-once
+on:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths:
+      - 'growth_analytics/qa_requests/encrypted-growth-proof-20261224-recipient.pem'
+permissions:
+  contents: read
+concurrency:
+  group: growth-encrypted-proof-once-20261224
+  cancel-in-progress: false
+jobs:
+  readonly-encrypted-once:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feat/informalbuff-2.0' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify newly-added dedicated public recipient marker
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          marker=growth_analytics/qa_requests/encrypted-growth-proof-20261224-recipient.pem
+          if git cat-file -e "${BEFORE}:$marker" 2>/dev/null; then exit 1; fi
+          test "$(git diff --diff-filter=A --name-only "$BEFORE" HEAD -- "$marker")" = "$marker"
+          test "$(openssl pkey -pubin -in "$marker" -outform DER | sha256sum | cut -d' ' -f1)" = fb56c02a88c53a0b241b0af75c33940e38e5aa4441fc8fed503485c8a953de5c
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install exact reviewed crypto versions and wheel hashes (no secret)
+        run: |
+          python3 -m pip --disable-pip-version-check install --only-binary=:all: --require-hashes --index-url https://pypi.org/simple -r growth_analytics/growth-proof-requirements.txt
+          python3 -c "import cryptography; assert cryptography.__version__ == '50.0.0'"
+      - name: Test ephemeral key envelope and mocked-only runner
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import sys, unittest
+          sys.path.insert(0,'growth_analytics')
+          import test_report_envelope, test_encrypted_report_runner
+          suite=unittest.TestSuite([unittest.defaultTestLoader.loadTestsFromModule(x) for x in (test_report_envelope,test_encrypted_report_runner)])
+          result=unittest.TextTestRunner(verbosity=1).run(suite)
+          assert result.testsRun==7 and not result.skipped and result.wasSuccessful()
+          PY
+      - name: Collect actual Buffer data in RAM and encrypt to pinned public recipient
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          GROWTH_ENCRYPTED_REPORT_ENABLED: 'true'
+          GROWTH_RECIPIENT_SHA256: fb56c02a88c53a0b241b0af75c33940e38e5aa4441fc8fed503485c8a953de5c
+          GROWTH_REPORT_KIND: weekly
+        run: |
+          set +x
+          export GROWTH_RECIPIENT_PUBLIC_KEY="$(cat growth_analytics/qa_requests/encrypted-growth-proof-20261224-recipient.pem)"
+          PYTHONDONTWRITEBYTECODE=1 python3 growth_analytics/encrypted_report_runner.py
+      - name: Validate encrypted-only artifact schema without revealing report
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, os, struct
+          try:
+              folder=Path("growth-private-encrypted-out")
+              assert sorted(x.name for x in folder.iterdir())==["report.ibg"]
+              p=folder/"report.ibg"
+              assert p.is_file() and not p.is_symlink()
+              data=p.read_bytes()
+              assert data[:4]==b"IBG1" and 40<len(data)<8*1024*1024+2112
+              n=struct.unpack(">H",data[4:6])[0]
+              assert 1<=n<=1024
+              header=json.loads(data[6:6+n])
+              assert header=={"schema":"informalbuff-growth-v1","recipient_sha256":"fb56c02a88c53a0b241b0af75c33940e38e5aa4441fc8fed503485c8a953de5c","repository":"informalbuff-cell/informalbuff-pipeline","workflow_run":os.environ["GITHUB_RUN_ID"],"report_kind":"weekly"}
+              m=struct.unpack(">H",data[6+n:8+n])[0]
+              assert m==384 and len(data)>8+n+m+12+16
+          except Exception:
+              print('{"encrypted_artifact_schema_verified":false}')
+              raise SystemExit(1) from None
+          print('{"encrypted_artifact_schema_verified":true}')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: growth-encrypted-proof-${{ github.run_id }}
+          path: growth-private-encrypted-out/report.ibg
+          retention-days: 1
+          if-no-files-found: error
+# No schedule, dispatch, publication, plaintext export, key rotation or recurring activation.
