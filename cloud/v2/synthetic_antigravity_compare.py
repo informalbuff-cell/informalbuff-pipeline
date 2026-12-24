@@ -17,6 +17,23 @@ import voice_runtime as vr
 import render_live as rr
 assert vr.VOICE=="af_heart"
 SOURCE_PIN="332e3e2047199acd05380fb2abd96e44cabc6ec3"
+# Exact current integrated public-recipient fingerprint, not the legacy default.
+fp="632c23b7189c374d22245dbfab2158923803017a58c9c81c7280c3cc522cb73e"
+key=serialization.load_pem_public_key(b"""-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAkelFv8eGYHTgZjB7OIzM
+xAC2zRuJzQPEO2mmzSs68XkILQCuXOrkHTGg6+dOiK6jJt72x04kGtlfo+XnS+Sc
+VMElSr0U+Q2ZS/xtxS4IonTaSoOLCimkMPbyp020UXN5Z2gel9VmICFjLfDAKiz/
+JeJA6wHU8iDfzw5T4Ridqwcvqpx8Sq2KmDk8wBXCgeldvZkxpDzrQsCJjp9cLDkI
+781uFqo550xrX6+mJVoSV0QxKw0O6KgWb0S1/exd7e4yw5otfT3BqmAIRAc5g1q3
+YUWbOo5tenw5uXtKrHpslSUF7TnagKw6NXO1s7nU54St257VmR3R01EzxjD+sRQw
+lu5K6wTIS8+rKet50WPWHzBsn47V+weBEO2rDeKb98BpelWtM3AjKGySA7Vj3u8P
+451AG383ja+bKHjYtPNoAKgXOjEG2+Cn+3QCeekNV/zNQ/zyoHWHTek7g2JuxUfQ
+b746YEsC8KnRH6+2WBRIbjNkuAS0bPVujPKfY5fqFX7nAgMBAAE=
+-----END PUBLIC KEY-----
+""")
+if hashlib.sha256(key.public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()!=fp:raise RuntimeError("recipient fingerprint mismatch")
+if not isinstance(key,rsa.RSAPublicKey) or key.key_size!=3072:raise RuntimeError("exact comparison recipient unavailable")
+
 stories=[
  {"head":"Larkhaven approved a temporary electric ferry trial beginning in April.","category":"TRANSPORT","visual_scene":"transport","long":"Beginning in April at the East Pier terminal, a six month electric ferry trial has won approval from the Larkhaven council. Funded with 4 million credits for this temporary run, the council decision does not grant authorization for permanent passenger ferry service. Before passenger service can begin, an inspection of wheelchair access will be carried out by the harbor board. The transport department will then publish passenger counts after those six months conclude."},
  {"head":"Northmere library reopens its reading room Monday with 6 desks added.","category":"PUBLIC SERVICES","visual_scene":"documents","long":"Doors are set to reopen on Monday at the restored reading room inside Northmere library, where an extra 6 desks will serve local students. That space will remain open during regular library hours. Once the first month concludes, feedback from visitors will be reviewed by the library board."}
@@ -100,19 +117,6 @@ for i,t in enumerate(thumbs):sheet.paste(Image.open(t),(360*(i%4),640*(i//4)))
 review_sheet=out/"synthetic-contact-sheet.jpg";sheet.save(review_sheet,quality=90)
 qa={"schema":"synthetic_comparison_review_v1","model_script":"Gemini Helium via local Antigravity","render":"GitHub Actions actual InformalBuff renderer/story_frame","renderer_source_commit":SOURCE_PIN,"fictional":True,"production_validated":False,"published":False,"music":False,"voice":vr.VOICE,"speed":.86,"story_count":2,"full_decode":True,"frame_count":frames,"duration_sec":round(duration,3),"width":1080,"height":1920,"fps":30,"lufs":lufs,"true_peak_dbfs":peak,"watermark_every_frame":True,"script_sha256":hashlib.sha256("\n".join(x["long"] for x in stories).encode()).hexdigest(),"mp4_sha256":hashlib.sha256(video.read_bytes()).hexdigest()}
 meta=out/"review-qa.json";meta.write_text(json.dumps(qa,indent=2))
-# Exact current integrated public-recipient fingerprint, not the legacy default.
-fp="632c23b7189c374d22245dbfab2158923803017a58c9c81c7280c3cc522cb73e"
-candidates=list((ROOT.parents[1]/".github/workflows").glob("*.yml"))+list((ROOT.parents[1]/".github/workflows").glob("*.yaml"))
-key=None
-for f in candidates:
- for match in re.finditer(r"-----BEGIN PUBLIC KEY-----\s*([A-Za-z0-9+/=\s]+?)-----END PUBLIC KEY-----",f.read_text()):
-  try:
-   raw=base64.b64decode(re.sub(r"\s","",match.group(1)),validate=True)
-   if hashlib.sha256(raw).hexdigest()==fp:
-    key=serialization.load_der_public_key(raw);break
-  except Exception:continue
- if key:break
-if not isinstance(key,rsa.RSAPublicKey) or key.key_size!=3072:raise RuntimeError("exact comparison recipient unavailable")
 buf=io.BytesIO()
 with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_STORED) as z:
  for f in (video,review_sheet,meta):z.write(f,f.name)
