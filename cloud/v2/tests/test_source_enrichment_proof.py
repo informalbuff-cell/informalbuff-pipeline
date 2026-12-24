@@ -195,3 +195,83 @@ def test_secondary_picker_prioritizes_missing_domain_when_all_have_real_opportun
         {"group_id":2,"item":{"publisher":"C","category":"POLITICS","visual_scene":"parliament","evidence":[1,2,3]},"secondary":[]},
     ]
     assert e.choose_secondary_group(selected[1:],groups,selected)["group_id"]==2
+
+def test_phase_budget_reserves_twelve_queries_and_fourteen_secondary_details():
+    budget=e.quota_stage_budget()
+    assert budget=={"initial_listing":14,"primary_details":25,"targeted_discovery":12,"reserved_secondary_details":14,"total":65}
+    assert sum(v for k,v in budget.items() if k!="total")==65
+    counts={"api_requests":39,"secondary_detail_attempts":0}
+    for _ in range(12):
+        assert e.can_target_discovery(counts);counts["api_requests"]+=1
+    assert counts["api_requests"]==51 and not e.can_target_discovery(counts)
+    assert e.secondary_api_allowance(counts)==14
+    counts["api_requests"]=65
+    assert e.secondary_api_allowance(counts)==0
+    # Unused primary quota transfers only within the same global 65 cap and bounded19 detail ceiling.
+    assert e.secondary_api_allowance({"api_requests":46,"secondary_detail_attempts":0})==19
+
+def test_discovery_phase_covers_twelve_distinct_diverse_titles_before_details():
+    groups=[]
+    for i in range(1,16):
+        groups.append({"item":{"rank":i,"category":f"C{i%6}","visual_scene":f"S{i%5}","evidence":[1,2,3,4],"registry_score":100-i},"secondary":[]})
+    plan={g["item"]["rank"]:[] for g in groups}
+    ordered=e.discovery_order(groups,plan)
+    assert len(ordered)==len({g["item"]["rank"] for g in ordered})==12
+    assert len({g["item"]["category"] for g in ordered})>=5
+    assert len({g["item"]["visual_scene"] for g in ordered})>=4
+
+def test_event_anchor_prefilter_rejects_same_topic_different_country_year_or_date():
+    primary={"head":"Australia flood warning city river rainfall 2026","published_at":"2026-12-24T08:00:00Z"}
+    same={"title":"Australia river flood warning after rainfall 2026","published_at":"2026-12-24T09:00:00Z"}
+    assert e.same_event_prefilter(primary,same)
+    assert not e.same_event_prefilter(primary,dict(same,title="Canada river flood warning after rainfall 2026"))
+    assert not e.same_event_prefilter(primary,dict(same,title="Australia river flood warning after rainfall 2025"))
+    assert not e.same_event_prefilter(primary,dict(same,published_at="2026-12-20T09:00:00Z"))
+    assert not e.same_event_prefilter(primary,dict(same,title="Australia library announces routine opening hours"))
+    assert not e.same_event_prefilter(primary,dict(same,published_at=""))
+
+def test_official_rss_parser_discards_media_external_domains_stale_and_entities():
+    from datetime import datetime,timezone
+    now=datetime(2026,12,24,10,0,tzinfo=timezone.utc)
+    raw=b"""<rss><channel>
+      <item><title>NASA spacecraft mission update released</title><link>https://www.jpl.nasa.gov/news/facts</link><pubDate>Thu, 24 Dec 2026 09:00:00 GMT</pubDate><description>RAW_DESCRIPTION_DO_NOT_KEEP</description><enclosure url="https://www.jpl.nasa.gov/video.mp4" type="video/mp4"/></item>
+      <item><title>NASA spacecraft mission external update</title><link>https://unrelated.example/story</link><pubDate>Thu, 24 Dec 2026 09:00:00 GMT</pubDate></item>
+      <item><title>NASA spacecraft mission stale update</title><link>https://www.jpl.nasa.gov/news/stale</link><pubDate>Sat, 19 Dec 2026 09:00:00 GMT</pubDate></item>
+      <item><title>NASA spacecraft mission media update</title><link>https://www.jpl.nasa.gov/film.mp4</link><pubDate>Thu, 24 Dec 2026 09:00:00 GMT</pubDate></item>
+    </channel></rss>"""
+    rows=e.parse_official_feed(raw,"NASA JPL","jpl.nasa.gov","science",now)
+    assert len(rows)==1 and rows[0]["url"]=="https://www.jpl.nasa.gov/news/facts"
+    assert "RAW_DESCRIPTION" not in str(rows) and "video.mp4" not in str(rows)
+    assert set(rows[0])=={"title","url","publisher","published_at","topic","source_kind","official_domain"}
+    assert e.parse_official_feed(b'<!DOCTYPE rss [<!ENTITY x "unsafe">]><rss/>',"NASA JPL","jpl.nasa.gov","science",now)==[]
+
+def test_fetch_phase_covers_first_secondary_before_extra_alternatives():
+    selected=[
+        {"item":{"rank":1,"category":"HEALTH","visual_scene":"health","head":"Health agency issues medical advisory","evidence":[1,2,3],"registry_score":99},"secondary":[{"evidence":[1]}]},
+        {"item":{"rank":2,"category":"POLITICS","visual_scene":"parliament","head":"Parliament approves budget legislation","evidence":[1,2,3],"registry_score":70},"secondary":[]}
+    ]
+    plans={1:[{"title":"Health agency issues medical advisory","publisher":"A"}],2:[{"title":"Parliament approves budget legislation","publisher":"B"}]}
+    group,row=e.choose_secondary_fetch_group(selected,plans,True,False)
+    assert group["item"]["rank"]==2 and row["publisher"]=="B"
+    assert e.choose_secondary_fetch_group(selected,plans,False,False)==(None,None)
+
+def test_secondary_evidence_round_robin_preserves_multiple_approved_sources():
+    primary=[{"id":f"p{i}","url":"https://p.example/story"} for i in range(8)]
+    a=[{"id":f"a{i}","url":"https://a.example/story"} for i in range(4)]
+    b=[{"id":f"b{i}","url":"https://b.example/story"} for i in range(4)]
+    selected=e.balanced_evidence(primary,a+b)
+    assert len(selected)==12
+    assert sum(x["id"].startswith("p") for x in selected)==6
+    assert sum(x["id"].startswith("a") for x in selected)==3
+    assert sum(x["id"].startswith("b") for x in selected)==3
+
+def test_independent_identity_rejection_never_creates_enriched_atom():
+    item={"rank":1,"head":"Australia flood warning city river rainfall","published_at":"2026-12-24T08:00:00Z","evidence":[{"id":"p","origin":"primary","excerpt":"Primary verified event evidence."}],"publisher":"Primary"}
+    group={"item":item,"importance":85,"secondary":[{"headline":"Australia river flood warning after rainfall","published_at":"2026-12-24T09:00:00Z","evidence":[{"id":"s","origin":"enrichment","same_event_verified":False,"excerpt":"Separate event despite superficially similar headline."}]}]}
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):return {"same_event":False}
+    counts={}
+    result=e.approve_secondary(Model(),group,counts)
+    assert len(result["evidence"])==1 and counts["secondary_identity_rejected"]==1
+    result["fact_atoms"]=[]
+    assert not e.is_enriched(result)

@@ -25,3 +25,7 @@ def test_malformed_strings_cannot_be_exposed_or_break_sanitizer():
 def test_registry_diagnostic_allowlist_is_numeric_only():
     result=s.sanitize({"counts":{"potential_category_slots":8,"primary_publishers_with_3_plus":2,"diagnostic_without_category_cap":1,"diagnostic_actual_constraints":0,"diagnostic_raw_title":99,"publisher_names":"secret"}})
     assert result=={"counts":{"potential_category_slots":8,"primary_publishers_with_3_plus":2,"diagnostic_without_category_cap":1,"diagnostic_actual_constraints":0}}
+
+def test_secondary_reserve_summary_only_numeric_counts():
+    out=s.sanitize({"counts":{"initial_listing_requests":14,"targeted_distinct_primary_titles":12,"secondary_detail_attempts":14,"secondary_candidate_groups":6,"official_feed_requests":5,"official_raw_entry":"hidden","secondary_title":"hidden"}})
+    assert out=={"counts":{"initial_listing_requests":14,"targeted_distinct_primary_titles":12,"secondary_detail_attempts":14,"secondary_candidate_groups":6,"official_feed_requests":5}}

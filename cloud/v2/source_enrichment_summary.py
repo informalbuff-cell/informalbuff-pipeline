@@ -31,6 +31,13 @@ DISTRIBUTION_SUFFIXES={"category_count","scene_count","unique_publishers","categ
     "categories_with_3_plus","scenes_with_1","scenes_with_2","scenes_with_3_plus","publishers_with_1",
     "publishers_with_2","publishers_with_3_plus"}
 COUNT_KEYS.update(prefix+"_"+suffix for prefix in ("primary","potential") for suffix in DISTRIBUTION_SUFFIXES)
+COUNT_KEYS.update({
+    "initial_listing_requests","primary_detail_attempts","secondary_detail_attempts","targeted_distinct_primary_titles",
+    "secondary_discovery_candidate_groups","secondary_discovery_candidate_sources","secondary_candidate_groups",
+    "secondary_groups_with_multiple_candidates","secondary_not_independent_or_anchor_mismatch",
+    "official_feed_requests","official_feed_unavailable","official_feed_entries","official_article_attempts",
+    "official_verified_source_pages","official_secondary_candidates"
+})
 STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","scene_balance","lead_quality",
     "unverified_article","missing_rights_metadata","invalid_evidence","unverified_enrichment",
     "stale_evidence_verification","primary_identity_mismatch","invalid_evidence_origin","missing_primary_evidence",
