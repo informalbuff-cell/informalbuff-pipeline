@@ -189,3 +189,18 @@ def test_cover_rejects_unverified_claim_twice():
             return {"hook":"Entire city evacuated before flood"} if "hook" in schema["required"] else {"supported":False}
     result=q.propose_cover_hook(Model(),item)
     assert not result["passed"] and result["rejections"]==["unsupported_claim","unsupported_claim"]
+
+def test_candidate_filter_never_admits_low_value_or_short_context():
+    item={"rank":1,"head":"City flood warning follows rainfall","spoken":"City flood warning follows rainfall","publisher":"Synthetic","verification":{"verified":True},"context_sentences":[{"verified":True,"text":"The local agency warned residents about the rising river after heavy rainfall. Officials asked people near low-lying areas to follow updates and avoid roads covered by water. The forecast includes more rain and emergency responders are monitoring the situation. The city published its warning on the municipal website. Residents can check official information before traveling. Local officials said authorities would continue reviewing conditions throughout the day."}]}
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            return {"supported":True,"importance":10}
+    counts={}
+    assert q.approve_live_candidate(Model(),item,counts) is None and counts=={"editorial_rejected":1}
+    item["context_sentences"]=[]
+    assert q.approve_live_candidate(Model(),item,counts) is None and counts["insufficient_verified_context"]==1
+
+def test_long_approved_set_rejects_unverified_text():
+    item={"rank":1,"head":"City flood warning follows rainfall","verification":{"verified":True},"context_sentences":[],"approved_long_summary":"Unverified words"}
+    result=q.approved_long_paraphrases({"items":[item]})
+    assert not result["passed"] and not result["summaries"]

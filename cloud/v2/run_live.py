@@ -139,7 +139,7 @@ def main() -> int:
     # 1. Fresh live feed + article verification + dynamic brief.
     t0 = time.time()
     print("[live] build live brief starting", flush=True)
-    brief = live_news.build_live_brief(work / "live-brief.json")
+    brief = quality.preflight_live_brief(live_news.build_live_brief,work / "live-brief.json") if args.quality_model else live_news.build_live_brief(work / "live-brief.json")
     timings["live_news_and_verification_s"] = round(time.time() - t0, 2)
     editorial = quality.review_with_model("editorial", brief, enabled=args.quality_model)
     if editorial.get("passed"):
@@ -155,6 +155,9 @@ def main() -> int:
         editorial["issues"]+=cover_verdict.get("issues",[])
         editorial["elapsed_seconds"]+=cover_verdict.get("elapsed_seconds",0)
     (work / "live-brief.json").write_text(json.dumps(brief,ensure_ascii=False,indent=2)+"\n")
+    if args.quality_model and not editorial.get("passed"):
+        quality.write_summary(out/"qa-summary-public.json",out.name,False,editorial,{"enabled":True,"passed":False,"issues":[]},0)
+        return 1
     rights_summary = live_rights.validate_live_brief(brief)
     ledger = live_rights.build_live_rights_ledger(brief)
     (out / "rights-ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
@@ -200,6 +203,9 @@ def main() -> int:
             editorial["passed"]=bool(editorial.get("passed") and cover_verdict.get("passed"))
             editorial["issues"]+=cover_verdict.get("issues",[])
             editorial["elapsed_seconds"]+=cover_verdict.get("elapsed_seconds",0)
+        if args.quality_model and not editorial.get("passed"):
+            quality.write_summary(out/"qa-summary-public.json",out.name,False,editorial,{"enabled":True,"passed":False,"issues":[]},1)
+            return 1
         timings["audio_s"] += round(run([sys.executable,"audio_live.py"],work,env,"bounded script-duration retry; no speedup"),2)
     # 4. Picture + cover.
     timings["picture_s"] = round(run([sys.executable, "render_live.py"], work, env, "original code-generated picture render"), 2)

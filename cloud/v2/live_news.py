@@ -31,6 +31,7 @@ MAX_AGE_HOURS = 48
 MAX_PER_TOPIC = 2
 MAX_PER_PUBLISHER = 1
 ATTEMPTS = 28
+QUALITY_ATTEMPTS = 44
 DISALLOWED_HOSTS = {"youtube.com", "youtu.be", "facebook.com", "instagram.com", "x.com", "twitter.com", "tiktok.com"}
 
 EXTRA_BORING_RE = re.compile(
@@ -141,8 +142,25 @@ def _verify_article(story: dict) -> dict:
     inc_match = len(inc_tokens & page_tokens) / max(1, len(inc_tokens)) if inc_tokens else 0.0
     if title_match < 0.5 and inc_match < 0.5:
         return {"verified": False, "error": "source page does not match headline/incipit", "title_match": round(title_match, 3), "incipit_match": round(inc_match, 3), "final_url": final}
+    # Retain only complete relevant feed sentences also found literally on the fetched publisher page.
+    page_text = " ".join(html.unescape(body_text).lower().split())
+    verified_context = []
+    for sentence in extract_context_sentences(story.get("body") or "",story.get("title") or "",story.get("incipit") or "",limit=10):
+        if " ".join(sentence["text"].lower().split()) in page_text:
+            verified_context.append(dict(sentence,source_field="publisher_page"))
+    # When feed text is abbreviated, assess actual source page paragraphs rather than inventing background.
+    seen={x["text"].lower() for x in verified_context}
+    for paragraph in re.findall(r"<p\b[^>]*>(.*?)</p>",raw,re.I|re.S):
+        for sentence in extract_context_sentences(paragraph,story.get("title") or "",story.get("incipit") or "",limit=5):
+            key=sentence["text"].lower()
+            if key not in seen:
+                verified_context.append(dict(sentence,source_field="publisher_page"))
+                seen.add(key)
+            if len(verified_context)>=10:break
+        if len(verified_context)>=10:break
     return {
         "verified": True,
+        "verified_context": verified_context,
         "http_status": status,
         "final_url": final,
         "title_match": round(title_match, 3),
@@ -165,7 +183,7 @@ def _published_label(value: str) -> str:
     return dt.astimezone(IST).strftime("%d %b • %H:%M IST").upper()
 
 
-def select_live_stories() -> list[dict]:
+def select_live_stories(accept=None) -> list[dict]:
     pool = _fetch_pool()
     print(f"[live] fresh candidate pool: {len(pool)}", flush=True)
     if len(pool) < 10:
@@ -176,7 +194,7 @@ def select_live_stories() -> list[dict]:
     by_pub: dict[str, int] = {}
     attempts = 0
     for it in pool:
-        if len(chosen) >= 10 or attempts >= ATTEMPTS:
+        if len(chosen) >= 10 or attempts >= (QUALITY_ATTEMPTS if accept else ATTEMPTS):
             break
         if sensitive_mass_attack(it.get("title") or ""):
             continue
@@ -207,6 +225,15 @@ def select_live_stories() -> list[dict]:
             print(f"[live] rejected unverified source: {story['title'][:60]} ({verification.get('error')})", flush=True)
             continue
         story["verification"] = verification
+        if accept is not None:
+            # Candidate review runs before admitting it or consuming category/publisher quotas.
+            item = story_to_item(story,len(chosen)+1,strict_source=True)
+            if len(chosen)>=7 and len({x["_accepted_item"]["visual_scene"] for x in chosen})<4 and item["visual_scene"] in {x["_accepted_item"]["visual_scene"] for x in chosen}:
+                continue
+            candidate = accept(item)
+            if candidate is None:
+                continue
+            story["_accepted_item"] = candidate
         chosen.append(story)
         by_topic[topic] = by_topic.get(topic, 0) + 1
         by_pub[pub] = by_pub.get(pub, 0) + 1
@@ -426,6 +453,12 @@ def classify_scene(title: str, countries: list[str]) -> str:
         return "finance"
     if _has(t, ("parliament", "bill", "court", "supreme", "election", "president", "minister", "senate", "government", "policy", "referendum")):
         return "parliament"
+    if _has(t, ("hospital","health","medicine","medical","vaccine","disease","patients","public health","healthcare")):
+        return "health"
+    if _has(t, ("power grid","electricity","power outage","energy","renewable","solar power","power station")):
+        return "energy"
+    if _has(t, ("railway","train","airport","airline","flight","transport","transit")):
+        return "transport"
     if countries and _has(t, ("border","summit","diplomatic","exile","return home","cooperation","territorial","cross-border")):
         return "map_geo"
     return "generic"
@@ -515,48 +548,54 @@ def adjust_short_script_for_duration(brief: dict, total: float) -> bool:
         return False
     return before!=[str(i.get("spoken") or "") for i in items]
 
-def build_live_brief(out_path: Path) -> dict:
-    stories = select_live_stories()
+def story_to_item(st: dict,i: int,strict_source=False) -> dict:
+    title = " ".join((st.get("title") or "").split()).strip()
+    publisher = st.get("publisher") or "Source"
+    spoken = narration_line(title, st.get("incipit") or "", publisher)
+    if not spoken:
+        raise SystemExit(f"empty narration line for story {i}")
+    topic = (st.get("topic") or "world").upper()
+    body = st.get("body") or ""
+    facts = extract_facts(title, st.get("incipit") or "", body)
+    for fact in facts:
+        fact["source_url"] = st["url"]
+    headline_countries = find_countries(title)
+    scene = classify_scene(title, headline_countries)
+    countries = verified_map_countries(title, st.get("incipit") or "", scene)
+    if scene in {"map_weather","map_tanker","map_geo"} and not countries:
+        scene = "weather" if scene=="map_weather" else "generic"
+    context_sentences = ((st.get("verification") or {}).get("verified_context") or []) if strict_source else extract_context_sentences(body,title,st.get("incipit") or "")
+    return {
+        "rank": i,
+        "category": topic,
+        "head": title,
+        "spoken": spoken,
+        "source": publisher,
+        "publisher": publisher,
+        "url": st["url"],
+        "published_at": st.get("published_at") or "",
+        "published_label": _published_label(st.get("published_at") or ""),
+        "visual_type": "code_generated",
+        "visual_scene": scene,
+        "map_countries": countries,
+        "facts": facts,
+        "context_sentences": context_sentences,
+        "visual_license": "original_project_generated",
+        "visual_attribution": "InformalBuff original code-generated illustration/map composition; no event footage or publisher image used",
+        "verification": {k:v for k,v in (st.get("verification") or {}).items() if k!="verified_context"},
+    }
+
+def build_live_brief(out_path: Path, accept=None) -> dict:
+    stories = select_live_stories(accept) if accept else select_live_stories()
     now = _now()
     date_label = now.astimezone(IST).strftime("%d %b %Y").upper()
-    items = []
-    for i, st in enumerate(stories, 1):
-        title = " ".join((st.get("title") or "").split()).strip()
-        publisher = st.get("publisher") or "Source"
-        spoken = narration_line(title, st.get("incipit") or "", publisher)
-        if not spoken:
-            raise SystemExit(f"empty narration line for story {i}")
-        topic = (st.get("topic") or "world").upper()
-        body = st.get("body") or ""
-        facts = extract_facts(title, st.get("incipit") or "", body)
-        for fact in facts:
-            fact["source_url"] = st["url"]
-        headline_countries = find_countries(title)
-        scene = classify_scene(title, headline_countries)
-        countries = verified_map_countries(title, st.get("incipit") or "", scene)
-        if scene in {"map_weather","map_tanker","map_geo"} and not countries:
-            scene = "generic"
-        context_sentences = extract_context_sentences(body, title, st.get("incipit") or "")
-        items.append({
-            "rank": i,
-            "category": topic,
-            "head": title,
-            "spoken": spoken,
-            "source": publisher,
-            "publisher": publisher,
-            "url": st["url"],
-            "published_at": st.get("published_at") or "",
-            "published_label": _published_label(st.get("published_at") or ""),
-            "visual_type": "code_generated",
-            "visual_scene": scene,
-            "map_countries": countries,
-            "facts": facts,
-            "context_sentences": context_sentences,
-            "visual_license": "original_project_generated",
-            "visual_attribution": "InformalBuff original code-generated illustration/map composition; no event footage or publisher image used",
-            "verification": st.get("verification") or {},
-        })
+    items = [dict(st["_accepted_item"],rank=i) if "_accepted_item" in st else story_to_item(st,i) for i,st in enumerate(stories,1)]
     ensure_spoken_depth(items)
+    if accept is not None:
+        if len({i["visual_scene"] for i in items})<4 or max(i.get("editorial_importance",0) for i in items)<70:
+            raise SystemExit("verified candidate pool did not meet visual/editorial diversity; holding edition")
+        if sum(len(i.get("approved_long_summary","").split()) for i in items)<620:
+            raise SystemExit("verified long context too short; holding edition")
     hook_candidates = [i for i in items if len(str(i["head"]).split()) <= 14][:2]
     if len(hook_candidates) < 2:
         hook_candidates = items[:2]

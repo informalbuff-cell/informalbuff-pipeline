@@ -33,3 +33,9 @@ def test_cover_uses_only_validated_short_hook():
     assert "New health" not in cover_tagline(item)
     item["cover_hook_verified"]=True
     assert cover_tagline(item)=="New health guidance sparks interest"
+
+def test_illustration_topic_without_false_geography():
+    assert classify_scene("Hospital announces new medical guidance",[])=="health"
+    assert classify_scene("Electricity network power outage reported",[])=="energy"
+    assert classify_scene("Airport transport disruption reported",[])=="transport"
+    assert verified_map_countries("Hospital announces new medical guidance","Australia experts commented","health")==[]

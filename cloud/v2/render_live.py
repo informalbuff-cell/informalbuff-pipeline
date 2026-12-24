@@ -532,6 +532,35 @@ def draw_culture(im, d, item, p, accent):
     _scene_label(d, "ORIGINAL ILLUSTRATION  •  CULTURE / BROADCAST", accent)
 
 
+def draw_topic_symbol(im,d,item,p,accent,kind):
+    """Original, labeled conceptual icon with no event depiction, numeric chart or geography."""
+    box=(100,347,620,714)
+    rounded(d,box,25,(9,28,40),outline=(67,109,124),width=3)
+    cx,cy=360,520
+    if kind=="health":
+        d.ellipse((cx-135,cy-135,cx+135,cy+135),outline=(91,125,137),width=4)
+        d.rounded_rectangle((cx-35,cy-96,cx+35,cy+96),radius=12,fill=accent)
+        d.rounded_rectangle((cx-96,cy-35,cx+96,cy+35),radius=12,fill=accent)
+        label="HEALTH / MEDICAL NEWS"
+    elif kind=="energy":
+        d.ellipse((cx-135,cy-135,cx+135,cy+135),outline=(91,125,137),width=4)
+        d.polygon([(cx+12,cy-112),(cx-74,cy+10),(cx-10,cy+10),(cx-25,cy+112),(cx+78,cy-20),(cx+10,cy-20)],fill=accent)
+        label="ENERGY / POWER"
+    elif kind=="transport":
+        d.line((cx-144,cy+76,cx+144,cy-76),fill=(100,134,143),width=12)
+        for j in range(4):
+            x=cx-144+j*96;y=cy+76-j*50
+            d.ellipse((x-14,y-14,x+14,y+14),fill=accent,outline=WHITE,width=2)
+        label="TRANSPORT / MOBILITY"
+    else:
+        d.arc((cx-155,cy-155,cx+2,cy+2),180,355,fill=accent,width=10)
+        d.arc((cx-22,cy-120,cx+155,cy+57),180,355,fill=accent,width=10)
+        for j in range(4):
+            x=cx-120+j*75
+            d.line((x,cy+35,x-14,cy+78),fill=(105,158,177),width=7)
+        label="WEATHER / CONDITIONS"
+    _scene_label(d,label+"  •  ILLUSTRATION",accent)
+
 SCENE_DRAW = {
     "space": draw_space,
     "science": draw_space,
@@ -549,6 +578,7 @@ SCENE_DRAW = {
     "protest": draw_protest,
     "culture": draw_culture,
     "generic": draw_generic,
+    **{k:(lambda im,d,item,p,accent,k=k:draw_topic_symbol(im,d,item,p,accent,k)) for k in ("health","energy","transport","weather")},
 }
 SCENE_LABEL = {
     "map_tanker": "TANKER / PORT / SHIPPING",
@@ -567,6 +597,7 @@ SCENE_LABEL = {
     "protest": "PROTEST / PUBLIC REACTION",
     "culture": "CULTURE / BROADCAST",
     "generic": "LIVE NEWS",
+    "health":"HEALTH / MEDICAL NEWS", "energy":"ENERGY / POWER", "transport":"TRANSPORT / MOBILITY", "weather":"WEATHER / CONDITIONS",
 }
 
 

@@ -66,7 +66,11 @@ def main() -> int:
     # Copy any final short metadata rights ledger for context.
     if (live / "rights-ledger.json").exists():
         shutil.copy2(live / "rights-ledger.json", out / "rights-ledger.json")
-    paraphrase=quality.review_long_paraphrases(live_brief,enabled=args.quality_model)
+    paraphrase=quality.approved_long_paraphrases(live_brief) if args.quality_model else quality.review_long_paraphrases(live_brief,enabled=False)
+    if args.quality_model and (not paraphrase["passed"] or live_brief["items"][0].get("cover_hook_verified") is not True):
+        editorial={"enabled":True,"passed":False,"issues":paraphrase["issues"],"elapsed_seconds":0}
+        quality.write_summary(out/"qa-summary-public.json",out.name,False,editorial,{"enabled":True,"passed":False,"issues":[]},0)
+        return 1
     long_brief = long_form.build_long_brief(live_brief, work / "long-brief.json",paraphrase.get("summaries"))
     print("[long] segments", len(long_brief["segments"]), "lines", len(long_brief["lines"]), "words", long_brief["word_count"], flush=True)
     def qa_brief_for_long():
@@ -79,6 +83,9 @@ def main() -> int:
     editorial["issues"]+=paraphrase.get("issues",[])
     editorial["elapsed_seconds"]+=paraphrase.get("elapsed_seconds",0)
 
+    if args.quality_model and not editorial.get("passed"):
+        quality.write_summary(out/"qa-summary-public.json",out.name,False,editorial,{"enabled":True,"passed":False,"issues":[]},0)
+        return 1
     model_dir = Path(os.environ.get("KOKORO_MODEL_DIR", "/workspace/shared/adam-voice-models"))
     for name, expected in MODEL_SHA.items():
         p = model_dir / name
