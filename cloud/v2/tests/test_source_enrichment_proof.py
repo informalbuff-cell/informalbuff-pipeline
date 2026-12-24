@@ -95,3 +95,103 @@ def test_potential_planner_replaces_sparse_candidate_without_quota_consumption()
     assert len(planned)==10
     assert 11 in {p["group"]["item"]["rank"] for p in planned}
     assert 1 not in {p["group"]["item"]["rank"] for p in planned}
+
+def test_balanced_intake_beats_top_score_overconcentration(monkeypatch):
+    monkeypatch.setattr(e.news,"_score",lambda x:x["score"])
+    groups=[]
+    for i in range(12):
+        groups.append([{"title":f"Central bank interest rate decision reported update {i}","publisher":"Repeated outlet","topic":"business","score":100-i}])
+    diverse=[
+        ("Hospital vaccine medical guidance announced","Health outlet","health"),
+        ("Flood warning in Australia after rainfall","Weather outlet","environment"),
+        ("Parliament approves election legislation","Politics outlet","politics"),
+        ("NASA spacecraft launches satellite research","NASA","science"),
+        ("Power grid electricity outage reported","Energy outlet","business"),
+        ("Airport flight transport disruption reported","Transport outlet","world"),
+        ("iPhone security update fixes vulnerability","Technology outlet","technology"),
+        ("Film festival announces cultural programme","Culture outlet","culture"),
+    ]
+    for i,(title,publisher,topic) in enumerate(diverse):
+        groups.append([{"title":title,"publisher":publisher,"topic":topic,"score":70-i}])
+    remaining=set(range(len(groups)));items=[]
+    for _ in range(10):
+        gid=e.choose_intake_group(groups,remaining,items);remaining.remove(gid)
+        g=groups[gid];p=e.group_profile(g)
+        items.append({"category":p["category"],"visual_scene":p["scene"],"publisher":g[0]["publisher"],"feed_topic":g[0]["topic"],"secondary_opportunity":p["secondary"]})
+    d=e.distribution_counts(items,"primary")
+    assert d["primary_category_count"]>=6 and d["primary_unique_publishers"]>=8
+    assert d["primary_category_slots"]>=10 and d["primary_scene_slots"]>=10
+    naive=[{"category":"BUSINESS","visual_scene":"finance","publisher":"Repeated outlet"} for _ in range(10)]
+    assert e.distribution_counts(naive,"primary")["primary_category_slots"]==2
+
+def test_primary_candidate_prefers_underrepresented_publisher(monkeypatch):
+    monkeypatch.setattr(e.news,"_score",lambda x:x["score"])
+    group=[{"publisher":"Already used","score":99},{"publisher":"Fresh outlet","score":80}]
+    assert e.primary_candidates(group,[{"publisher":"Already used"}])[0]["publisher"]=="Fresh outlet"
+
+def test_rare_title_terms_and_official_domain_hints():
+    from collections import Counter
+    words=e.event_query_terms("City river flood warning after rare deluge",Counter({"city":100,"river":30,"flood":20,"warning":50,"rare":2,"deluge":1}))
+    assert len(words)<=4 and "deluge" in words and "city" not in words
+    assert e.official_url_hint("https://www.nasa.gov/article")
+    assert not e.official_url_hint("https://nasa.gov.invalid.example/article")
+
+def test_secondary_independence_uses_verified_canonical_source_hosts():
+    primary={"publisher":"Publisher A","url":"https://example.org/story","verification":{"final_url":"https://www.example.org/story"}}
+    same={"publisher":"Publisher alias","url":"https://alias.example.net/story","verification":{"final_url":"https://news.example.org/story"}}
+    other={"publisher":"Publisher B","url":"https://different.example.net/story","verification":{"final_url":"https://different.example.net/story"}}
+    assert not e.independent_secondary(primary,same)
+    assert e.independent_secondary(primary,other)
+    assert not e.independent_secondary(primary,dict(other,publisher="Publisher A"))
+
+def test_context_scene_refinement_requires_two_agreeing_verified_sentences():
+    item={"head":"City announces new plan for residents","visual_scene":"generic","category":"NEWS","map_countries":[],"context_sentences":[
+        {"verified":True,"source_field":"publisher_page","text":"City hospital staff confirmed the plan will provide medical information for residents."},
+        {"verified":True,"source_field":"publisher_page","text":"Residents can consult patient guidance from the city hospital as part of the plan."}]}
+    refined=e.refine_scene_from_verified_context(item)
+    assert refined["visual_scene"]=="health" and refined["category"]=="HEALTH" and refined["map_countries"]==[]
+    item["context_sentences"][1]["verified"]=False
+    assert e.refine_scene_from_verified_context(item)["visual_scene"]=="generic"
+    item["context_sentences"][1]={"verified":True,"source_field":"publisher_page","text":"City power grid electricity plan information was released for residents."}
+    assert e.refine_scene_from_verified_context(item)["visual_scene"]=="generic"
+
+def test_counterfactual_diagnoses_category_cap_without_passing_actual_gate():
+    groups=candidate_groups()
+    for g in groups:g["item"]["category"]="Concentrated"
+    diagnosis=e.diagnose_registry(groups)
+    assert diagnosis["potential_category_slots"]==2
+    assert diagnosis["diagnostic_actual_constraints"]==0
+    assert diagnosis["diagnostic_without_category_cap"]==1
+    assert e.plan_potential(groups,{})==[]
+
+def test_counterfactual_diagnoses_missing_enrichment_and_capacity():
+    groups=candidate_groups()
+    for g in groups:g["secondary"]=[]
+    d=e.diagnose_registry(groups)
+    assert d["diagnostic_actual_constraints"]==0 and d["diagnostic_without_enrichment"]==1
+    assert e.plan_potential(groups,{})==[]
+    groups=candidate_groups()
+    for g in groups:
+        if g["item"]["rank"]!=1:g["item"]["evidence"]=g["item"]["evidence"][:3]
+    d=e.diagnose_registry(groups)
+    assert d["potential_top10_capacity"]<620
+    assert d["diagnostic_actual_constraints"]==0 and d["diagnostic_without_capacity"]==1
+    assert e.plan_potential(groups,{})==[]
+
+def test_diagnostic_search_budget_unknown_is_not_a_possible_code():
+    profiles=[e.potential_profile(g,{}) for g in candidate_groups()]
+    assert e.diagnostic_possible(profiles,node_budget=0)==2
+
+def test_secondary_picker_prioritizes_missing_domain_when_all_have_real_opportunities(monkeypatch):
+    monkeypatch.setattr(e.news,"_score",lambda x:x["score"])
+    groups=[
+        [{"publisher":"A","score":100},{"publisher":"A2","score":90}],
+        [{"publisher":"B","score":99},{"publisher":"B2","score":90}],
+        [{"publisher":"C","score":70},{"publisher":"C2","score":60}],
+    ]
+    selected=[
+        {"group_id":0,"item":{"publisher":"A","category":"HEALTH","visual_scene":"health","evidence":[1,2,3]},"secondary":[{"evidence":[1]}]},
+        {"group_id":1,"item":{"publisher":"B","category":"HEALTH","visual_scene":"health","evidence":[1,2,3]},"secondary":[]},
+        {"group_id":2,"item":{"publisher":"C","category":"POLITICS","visual_scene":"parliament","evidence":[1,2,3]},"secondary":[]},
+    ]
+    assert e.choose_secondary_group(selected[1:],groups,selected)["group_id"]==2

@@ -168,6 +168,139 @@ def verify_source_page(story):
             if len(verified_context)>=10:break
         if len(verified_context)>=10:break
     return {"verified":True,"verified_context":verified_context,"http_status":200,"final_url":final,"title_match":round(title_match,3),"incipit_match":round(inc_match,3),"verified_at":news._now().isoformat(timespec="seconds")}
+
+OFFICIAL_PUBLISHER_HINTS=("nasa","noaa","usgs","world health organization","un news","united nations","european commission","european parliament","supreme court","ministry of health")
+OFFICIAL_HOST_SUFFIXES=("gov","gov.uk","gov.in","gov.au","gov.nz","gc.ca","europa.eu","who.int","un.org","nasa.gov","noaa.gov","usgs.gov")
+CONTEXT_SCENES={
+    "health":r"\b(hospital|hospice|patient|vaccine|medical|medicine|healthcare|public health|disease)\b",
+    "energy":r"\b(electricity|power grid|power outage|renewable energy|energy supply)\b",
+    "transport":r"\b(railway|train|airport|airline|transit|public transport)\b",
+    "weather":r"\b(flood|storm|weather|cyclone|wildfire|drought|rainfall)\b",
+    "finance":r"\b(inflation|central bank|interest rate|tariff|federal reserve)\b",
+    "parliament":r"\b(parliament|supreme court|legislation|election|senate|referendum)\b",
+    "space":r"\b(nasa|spacecraft|satellite|solar flare|geomagnetic|planet|telescope)\b",
+}
+
+def official_name_hint(publisher):
+    name=str(publisher or "").lower()
+    return any(re.search(r"\b"+re.escape(h)+r"\b",name) for h in OFFICIAL_PUBLISHER_HINTS)
+
+def official_url_hint(url):
+    try:
+        host=(urllib.parse.urlsplit(url).hostname or "").lower()
+        return any(host==s or host.endswith("."+s) for s in OFFICIAL_HOST_SUFFIXES)
+    except ValueError:return False
+
+def title_scene(title):
+    countries=news.find_countries(str(title))
+    scene=news.classify_scene(str(title),countries)
+    if scene in {"map_weather","map_tanker","map_geo"} and not countries:
+        scene="weather" if scene=="map_weather" else "generic"
+    return scene
+
+def group_profile(group):
+    lead=group[0];scene=title_scene(lead.get("title") or "")
+    pubs={str(x.get("publisher") or "").strip().lower() for x in group if x.get("publisher")}
+    cat=news.scene_category(scene)
+    # Unknown headline domain can influence intake breadth only; never grants final category.
+    intake_bucket=cat if cat!="NEWS" else "hint:"+str(lead.get("topic") or "world")
+    return {"category":cat,"bucket":intake_bucket,"scene":scene,"publishers":pubs,"secondary":len(pubs)>=2,
+            "official_hint":any(official_name_hint(x.get("publisher")) for x in group),
+            "score":max(news._score(x) for x in group)}
+
+def choose_intake_group(groups,remaining,verified_items):
+    """Balance the registry against verified categories/scenes/publishers before spending detail quota."""
+    if not remaining:return None
+    categories=Counter(x["category"] for x in verified_items)
+    scenes=Counter(x["visual_scene"] for x in verified_items)
+    pubs=Counter(str(x["publisher"]).strip().lower() for x in verified_items)
+    hints=Counter("hint:"+str(x.get("feed_topic") or "world").lower() for x in verified_items if x["category"]=="NEWS")
+    opportunities=sum(bool(x.get("secondary_opportunity")) for x in verified_items)
+    def key(gid):
+        p=group_profile(groups[gid]);category=p["category"];scene=p["scene"]
+        count=categories.get(category,0) if category!="NEWS" else hints.get(p["bucket"].lower(),0)
+        least_pub=min((pubs.get(pub,0) for pub in p["publishers"]),default=99)
+        return (
+            category!="NEWS" and categories.get(category,0)==0,
+            category!="NEWS" and categories.get(category,0)<2,
+            scene!="generic" and scenes.get(scene,0)==0,
+            least_pub==0,
+            p["secondary"] and opportunities<8,
+            max(0,4-count),
+            max(0,3-scenes.get(scene,0)),
+            -least_pub,
+            p["official_hint"],
+            p["score"],
+            -gid)
+    return max(remaining,key=key)
+
+def primary_candidates(group,verified_items):
+    pubs=Counter(str(x["publisher"]).strip().lower() for x in verified_items)
+    return sorted(group,key=lambda x:(-pubs.get(str(x.get("publisher") or "").strip().lower(),0),
+        official_name_hint(x.get("publisher")),news._score(x)),reverse=True)
+
+
+def event_query_terms(title,frequency,limit=4):
+    ordered=[]
+    allowed=title_tokens(title)
+    for w in re.findall(r"[a-z0-9]+",str(title).lower()):
+        if w in allowed and w not in ordered:ordered.append(w)
+    rare=sorted(ordered,key=lambda w:(frequency.get(w,0),-len(w),ordered.index(w)))[:limit]
+    return [w for w in ordered if w in rare]
+
+def choose_secondary_group(remaining,groups,selected):
+    """Distribute genuine secondary opportunities across domains, not just the largest group."""
+    cats=Counter(g["item"]["category"] for g in selected if g["secondary"])
+    scenes=Counter(g["item"]["visual_scene"] for g in selected if g["secondary"])
+    def key(g):
+        item=g["item"];pub=str(item["publisher"]).strip().lower()
+        others=[x for x in groups[g["group_id"]] if str(x.get("publisher") or "").strip().lower()!=pub]
+        return (bool(others),cats.get(item["category"],0)==0,scenes.get(item["visual_scene"],0)==0,
+                -cats.get(item["category"],0),any(official_name_hint(x.get("publisher")) for x in others),
+                len(item["evidence"]),max((news._score(x) for x in groups[g["group_id"]]),default=0))
+    return max(remaining,key=key)
+
+def independent_secondary(primary,secondary):
+    ppub=str(primary["publisher"]).strip().lower();spub=str(secondary["publisher"]).strip().lower()
+    try:
+        phost=(urllib.parse.urlsplit(primary.get("verification",{}).get("final_url") or primary["url"]).hostname or "").lower().removeprefix("www.")
+        shost=(urllib.parse.urlsplit(secondary.get("verification",{}).get("final_url") or secondary["url"]).hostname or "").lower().removeprefix("www.")
+    except ValueError:return False
+    # Different outlet and actual source host; no source gets double-counted as enrichment.
+    return bool(ppub and spub and phost and shost and ppub!=spub and phost!=shost and not phost.endswith("."+shost) and not shost.endswith("."+phost) and primary["url"]!=secondary["url"])
+def refine_scene_from_verified_context(item):
+    """Only unclassified titles can become a supported existing conceptual scene; never invent geography."""
+    if item.get("visual_scene")!="generic":return item
+    title=title_tokens(item.get("head") or "")
+    votes=Counter()
+    for c in item.get("context_sentences",[]):
+        if c.get("verified") is not True or c.get("source_field")!="publisher_page":continue
+        text=str(c.get("text") or "")
+        if not title&title_tokens(text):continue
+        matches=[scene for scene,pattern in CONTEXT_SCENES.items() if re.search(pattern,text,re.I)]
+        if len(matches)==1:votes[matches[0]]+=1
+    if not votes:return item
+    ordered=votes.most_common()
+    scene,n=ordered[0]
+    if n<2 or (len(ordered)>1 and ordered[1][1]>=n):return item
+    return dict(item,visual_scene=scene,category=news.scene_category(scene),map_countries=[],
+        visual_attribution="InformalBuff original conceptual illustration supported by verified source context; no event footage",context_scene_verified=True)
+
+def distribution_counts(items,prefix):
+    cats=Counter(str(x["category"]) for x in items)
+    scenes=Counter(str(x["visual_scene"]) for x in items)
+    pubs=Counter(str(x["publisher"]).strip().lower() for x in items)
+    out={prefix+"_category_count":len(cats),prefix+"_scene_count":len(scenes),prefix+"_unique_publishers":len(pubs),
+        prefix+"_category_slots":sum(min(n,2) for n in cats.values()),
+        prefix+"_scene_slots":sum(min(n,2 if scene=="generic" else 3) for scene,n in scenes.items()),
+        prefix+"_generic_count":scenes.get("generic",0),
+        prefix+"_category_max":max(cats.values(),default=0),prefix+"_scene_max":max(scenes.values(),default=0),
+        prefix+"_publisher_max":max(pubs.values(),default=0)}
+    for name,counter in (("categories",cats),("scenes",scenes),("publishers",pubs)):
+        out[prefix+"_"+name+"_with_1"]=sum(n==1 for n in counter.values())
+        out[prefix+"_"+name+"_with_2"]=sum(n==2 for n in counter.values())
+        out[prefix+"_"+name+"_with_3_plus"]=sum(n>=3 for n in counter.values())
+    return out
 def _fetch_record(candidate,counts,api):
     bump(counts,"detail_attempts")
     try:
@@ -205,13 +338,15 @@ def collect_registry(path,counts=None,checkpoint=lambda phase:None):
     pool=fetch_pool(api);counts["fresh_feed_candidates"]=len(pool)
     checkpoint("feed_listing")
     groups=group_candidates(pool);counts["candidate_event_groups"]=len(groups)
-    # Reserve part of existing bounded retrieval allowance for secondary publishers in likely groups.
-    selected=[];used_groups=set()
-    # First fetch a primary for each group, then second publisher candidates, preserving diversity.
-    for gid,group in enumerate(groups):
-        if len(selected)>=MAX_GROUPS or counts.get("detail_attempts",0)>=MAX_DETAIL_ATTEMPTS-12:break
+    # Adaptive intake uses verified domain/publisher distributions, not the feed's top-score order.
+    selected=[];remaining=set(range(len(groups)))
+    while remaining and len(selected)<MAX_GROUPS and counts.get("detail_attempts",0)<MAX_DETAIL_ATTEMPTS-12:
+        gid=choose_intake_group(groups,remaining,[g["item"] for g in selected])
+        if gid is None:break
+        remaining.remove(gid);group=groups[gid]
+        profile=group_profile(group)
         record=None
-        for candidate in group[:2]:
+        for candidate in primary_candidates(group,[g["item"] for g in selected])[:2]:
             if counts.get("detail_attempts",0)>=MAX_DETAIL_ATTEMPTS-12:break
             record=_fetch_record(candidate,counts,api)
             if record:break
@@ -219,35 +354,53 @@ def collect_registry(path,counts=None,checkpoint=lambda phase:None):
             rank=len(selected)+1
             try:item=news.story_to_item(record,rank,strict_source=True)
             except (ValueError,SystemExit):bump(counts,"invalid_primary_story");continue
+            item=refine_scene_from_verified_context(item)
             item["evidence"]=evidence_records(record,rank,0,"primary")
+            item["secondary_opportunity"]=profile["secondary"]
+            if len(item["evidence"])<3 and not profile["secondary"]:
+                bump(counts,"primary_sparse_without_secondary");continue
+            if official_url_hint(record["verification"].get("final_url") or record["url"]):bump(counts,"primary_official_domain_sources")
+            if item.get("context_scene_verified"):bump(counts,"verified_context_scene_refinements")
             selected.append({"group_id":gid,"item":item,"secondary":[]})
-            used_groups.add(gid)
-            counts["primary_source_groups"]=len(selected);checkpoint("primary_collection")
+            counts["primary_source_groups"]=len(selected)
+            counts.update(distribution_counts([g["item"] for g in selected],"primary"))
+            checkpoint("primary_collection")
     # Candidate secondary sources are title-similar only, not trusted until offline identity review.
     targeted=0
-    order=sorted(selected,key=lambda g:len({str(x.get("publisher") or "").strip().lower() for x in groups[g["group_id"]]}),reverse=True)
-    for group in order:
+    frequency=Counter(token for row in pool for token in title_tokens(row.get("title","")))
+    secondary_remaining=list(selected)
+    while secondary_remaining:
         if counts.get("detail_attempts",0)>=MAX_DETAIL_ATTEMPTS or counts.get("api_requests",0)>=MAX_API_REQUESTS-1:break
+        group=choose_secondary_group(secondary_remaining,groups,selected)
+        secondary_remaining.remove(group)
         item=group["item"]
         primary_pub=str(item["publisher"]).strip().lower()
         others=[c for c in groups[group["group_id"]] if str(c.get("publisher") or "").strip().lower()!=primary_pub and similar_event(item["head"],c.get("title",""))]
         if not others and targeted<6 and counts.get("api_requests",0)<MAX_API_REQUESTS-2:
-            keys=[w for w in re.findall(r"[a-z0-9]+",item["head"].lower()) if w in title_tokens(item["head"])][:4]
+            keys=event_query_terms(item["head"],frequency)
             if len(keys)>=3:
                 targeted+=1;bump(counts,"targeted_title_queries")
                 rows=api.get("news",{"language":"en","in_title":" ".join(keys),"offset":0})
                 if not isinstance(rows,list):raise QuotaHold("feed_listing_schema_uncertain")
                 others=[c for c in listing_items(rows,item.get("feed_topic","world").lower()) if str(c.get("publisher") or "").strip().lower()!=primary_pub and similar_event(item["head"],c.get("title",""))]
         secondary=None
+        others=sorted(others,key=lambda x:(official_name_hint(x.get("publisher")),news._score(x)),reverse=True)
         for candidate in others[:2]:
             if counts.get("detail_attempts",0)>=MAX_DETAIL_ATTEMPTS or counts.get("api_requests",0)>=MAX_API_REQUESTS:break
             secondary=_fetch_record(candidate,counts,api)
-            if secondary and secondary["url"]!=item["url"]:break
+            if secondary and independent_secondary(item,secondary):break
+            if secondary:bump(counts,"secondary_not_independent")
             secondary=None
         if secondary:
             group["secondary"].append({"headline":secondary["title"],"publisher":secondary["publisher"],"evidence":evidence_records(secondary,item["rank"],1,"enrichment")})
-            bump(counts,"secondary_source_candidates");checkpoint("secondary_collection")
+            bump(counts,"secondary_source_candidates")
+            if official_url_hint(secondary["verification"].get("final_url") or secondary["url"]):bump(counts,"secondary_official_domain_sources")
+            checkpoint("secondary_collection")
     counts["primary_source_groups"]=len(selected)
+    counts.update(distribution_counts([g["item"] for g in selected],"primary"))
+    counts["primary_groups_with_secondary_opportunity"]=sum(bool(g["item"].get("secondary_opportunity")) for g in selected)
+    counts["secondary_candidate_category_count"]=len({g["item"]["category"] for g in selected if g["secondary"]})
+    counts["secondary_candidate_scene_count"]=len({g["item"]["visual_scene"] for g in selected if g["secondary"]})
     if len(selected)<10 or counts.get("secondary_source_candidates",0)<MIN_ENRICHED_STORIES:
         raise QuotaHold("source_registry_insufficient_for_enrichment")
     data={"counts":counts,"groups":selected}
@@ -435,11 +588,58 @@ def plan_potential(qualified,reviewed,node_budget=150000):
         return search(pos+1,selected,pubs,cats,scenes,total,enriched,lead)
     return search(0,[],set(),{}, {},0,0,False) or []
 
+def diagnostic_possible(profiles,omit=(),node_budget=30000):
+    """Diagnosis only: exact ten is never relaxed; 0=no, 1=possible, 2=budget unknown.
+
+    Returns a code, NEVER a selected edition. No caller may use it to pass a release.
+    """
+    skip=set(omit)
+    ordered=sorted(profiles,key=lambda p:(p["enriched"],p["capacity"],p["group"]["importance"]),reverse=True)
+    nodes=0;exhausted=False
+    def search(pos,n,pubs,cats,scenes,capacity_sum,enriched,lead,seen_claims):
+        nonlocal nodes,exhausted
+        nodes+=1
+        if nodes>node_budget:exhausted=True;return False
+        if n==10:
+            return ("capacity" in skip or capacity_sum>=v.MIN_TOTAL) and ("enrichment" in skip or enriched>=MIN_ENRICHED_STORIES) and ("scene" in skip or len(scenes)>=4) and ("lead" in skip or lead)
+        if pos>=len(ordered) or len(ordered)-pos<10-n:return False
+        if "capacity" not in skip and capacity_sum+sum(sorted((p["capacity"] for p in ordered[pos:]),reverse=True)[:10-n])<v.MIN_TOTAL:return False
+        if "enrichment" not in skip and enriched+sum(p["enriched"] for p in ordered[pos:])<MIN_ENRICHED_STORIES:return False
+        p=ordered[pos];g=p["group"];item=g["item"];pub=str(item["publisher"]).strip().lower();cat=item["category"];scene=item["visual_scene"]
+        claims=[a["claim"] for a in p["actual"]["fact_atoms"]] if p["actual"] is not None else []
+        duplicate=any(v.normalized(a)==v.normalized(b) or v.overlap(a,b)>=.82 for a in claims for b in seen_claims)
+        if not duplicate and ("publisher" in skip or pub not in pubs) and ("category" in skip or cats.get(cat,0)<2) and ("scene" in skip or scenes.get(scene,0)<(2 if scene=="generic" else 3)):
+            nc=dict(cats);nc[cat]=nc.get(cat,0)+1
+            ns=dict(scenes);ns[scene]=ns.get(scene,0)+1
+            if search(pos+1,n+1,pubs|{pub},nc,ns,capacity_sum+p["capacity"],enriched+int(p["enriched"]),lead or (scene!="generic" and g["importance"]>=70 and p["atoms"]>=5),seen_claims+claims):return True
+        return search(pos+1,n,pubs,cats,scenes,capacity_sum,enriched,lead,seen_claims)
+    answer=search(0,0,set(),{}, {},0,0,False,[])
+    return 1 if answer else (2 if exhausted else 0)
+
+def diagnose_registry(qualified,reviewed=None):
+    """Numeric concentration/optimistic capacity and counterfactual causes; not a release decision."""
+    reviewed=reviewed or {}
+    profiles=[p for g in qualified if (p:=potential_profile(g,reviewed)) is not None]
+    items=[p["group"]["item"] for p in profiles]
+    out=distribution_counts(items,"potential")
+    out.update(potential_eligible_groups=len(profiles),potential_sparse_candidates=len(qualified)-len(profiles),
+        potential_enriched_groups=sum(p["enriched"] for p in profiles),
+        potential_non_generic_leads=sum(p["group"]["item"]["visual_scene"]!="generic" and p["group"]["importance"]>=70 and p["atoms"]>=5 for p in profiles),
+        potential_top10_capacity=sum(sorted((p["capacity"] for p in profiles),reverse=True)[:10]))
+    # Omissions are a diagnostic-only experiment on optimistic metadata. Actual plan_potential never accepts these codes.
+    for label,omit in (("actual_constraints",()),("without_category_cap",("category",)),
+        ("without_publisher_uniqueness",("publisher",)),("without_scene_balance",("scene",)),
+        ("without_enrichment",("enrichment",)),("without_capacity",("capacity",)),("without_lead",("lead",)),
+        ("without_category_and_scene",("category","scene"))):
+        out["diagnostic_"+label]=diagnostic_possible(profiles,omit)
+    return out
+
 def proof(model,registry,counts=None,checkpoint=lambda phase:None):
     if counts is None:counts={}
     counts.update(registry["counts"]);now=datetime.now(timezone.utc)
     checkpoint("editorial_screen")
     qualified=screen_candidate_groups(model,registry["groups"],counts)
+    counts.update(diagnose_registry(qualified))
     checkpoint("editorial_screen")
     reviewed={};plan=None;selected=[]
     while qualified:
@@ -448,6 +648,8 @@ def proof(model,registry,counts=None,checkpoint=lambda phase:None):
         checkpoint("potential_plan")
         if not possible:
             bump(counts,"potential_plan_unavailable")
+            counts.update(diagnose_registry(qualified,reviewed))
+            checkpoint("potential_plan")
             break
         pending=[p for p in possible if p["actual"] is None]
         if not pending:

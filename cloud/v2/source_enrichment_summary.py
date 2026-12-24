@@ -17,6 +17,20 @@ COUNT_KEYS={
     "candidate_model_schema_rejected","fact_qualified_candidates","processed_candidate_count",
     "potential_plan_attempts","potential_plan_unavailable","potential_sparse_candidates","qualified_enriched_candidates"
 }
+COUNT_KEYS.update({
+    "primary_sparse_without_secondary","primary_official_domain_sources","secondary_official_domain_sources",
+    "verified_context_scene_refinements","secondary_not_independent","primary_groups_with_secondary_opportunity",
+    "secondary_candidate_category_count","secondary_candidate_scene_count","potential_eligible_groups",
+    "potential_enriched_groups","potential_non_generic_leads","potential_top10_capacity",
+    "diagnostic_actual_constraints","diagnostic_without_category_cap","diagnostic_without_publisher_uniqueness",
+    "diagnostic_without_scene_balance","diagnostic_without_enrichment","diagnostic_without_capacity",
+    "diagnostic_without_lead","diagnostic_without_category_and_scene"
+})
+DISTRIBUTION_SUFFIXES={"category_count","scene_count","unique_publishers","category_slots","scene_slots",
+    "generic_count","category_max","scene_max","publisher_max","categories_with_1","categories_with_2",
+    "categories_with_3_plus","scenes_with_1","scenes_with_2","scenes_with_3_plus","publishers_with_1",
+    "publishers_with_2","publishers_with_3_plus"}
+COUNT_KEYS.update(prefix+"_"+suffix for prefix in ("primary","potential") for suffix in DISTRIBUTION_SUFFIXES)
 STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","scene_balance","lead_quality",
     "unverified_article","missing_rights_metadata","invalid_evidence","unverified_enrichment",
     "stale_evidence_verification","primary_identity_mismatch","invalid_evidence_origin","missing_primary_evidence",

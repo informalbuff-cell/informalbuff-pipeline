@@ -21,3 +21,7 @@ def test_atomic_timeout_checkpoint_preserves_safe_partial_counts(tmp_path):
 def test_malformed_strings_cannot_be_exposed_or_break_sanitizer():
     out=s.sanitize({"hold":{"raw":"bad"},"phase":["bad"],"error_type":{"bad":"raw"},"counts":{"structural_hold_duplicate_fact":1,"structural_hold_private_title":2}})
     assert out=={"counts":{"structural_hold_duplicate_fact":1}}
+
+def test_registry_diagnostic_allowlist_is_numeric_only():
+    result=s.sanitize({"counts":{"potential_category_slots":8,"primary_publishers_with_3_plus":2,"diagnostic_without_category_cap":1,"diagnostic_actual_constraints":0,"diagnostic_raw_title":99,"publisher_names":"secret"}})
+    assert result=={"counts":{"potential_category_slots":8,"primary_publishers_with_3_plus":2,"diagnostic_without_category_cap":1,"diagnostic_actual_constraints":0}}
