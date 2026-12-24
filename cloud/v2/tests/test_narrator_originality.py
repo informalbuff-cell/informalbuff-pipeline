@@ -26,9 +26,9 @@ def test_targeted_copy_repair_preserves_already_passing_group():
             data=json.loads(payload[0]["text"])
             if "sentences" in schema["required"]:
                 ids=[g["group"] for g in data];calls.append(ids)
-                if ids==[1,2]:
-                    return {"sentences":[{"group":1,"sentence":fresh(1,data[0]["target_words"])},{"group":2,"sentence":copied}]}
+                if ids==[1]:return {"sentences":[{"group":1,"sentence":fresh(1,data[0]["target_words"])}]}
                 assert ids==[2]
+                if not data[0]["previous_failed_sentence"]:return {"sentences":[{"group":2,"sentence":copied}]}
                 assert data[0]["previous_failed_sentence"]==copied and data[0]["avoid_sequences"]
                 assert all("semantic_fields" in x for x in data[0]["facts"])
                 return {"sentences":[{"group":2,"sentence":fresh(2,data[0]["target_words"])}]}
@@ -39,7 +39,7 @@ def test_targeted_copy_repair_preserves_already_passing_group():
                 return {"results":[{"atom_id":x["atom_id"],"equivalent":True,"source_supported":True,"attribution_preserved":True} for x in data]}
             return {"supported":True,"all_atoms_used":True,"attribution_preserved":True,"no_filler":True}
     result=a.one_story(Model(),story,{"target_words":40,"min_words":38,"max_words":44},datetime.now(timezone.utc),stats)
-    assert calls==[[1,2],[2]]
+    assert calls==[[1],[2],[2]]
     assert result["text"].startswith(fresh(1,20))
     assert len(result["text"].split())==40 and len(result["atom_ids"])==4
     assert stats["narration_copy_repairs"]==1 and stats["narration_slot_groups"]==1
@@ -113,3 +113,38 @@ def test_role_packet_exact_number_unit_reordering_not_numeric_rewriting():
     assert q.numbers_with_units(" ".join(x["value"] for x in cards[0]["semantic_fields"]))==q.numbers_with_units(claim)
     roles["details"]="99 million credits"
     with pytest.raises(a.NarrationHold,match="slot_numeric"):a.ordered_fact_cards({"x":roles},["x"],{"x":{"claim":claim}},claim)
+
+def test_dynamic_depth_preserves_short_group_and_redistributes_remaining_words():
+    s=test_story()
+    for i in (4,5):
+        eid=f"e{i}";k=f"atom{i}"
+        s["evidence"].append({"id":eid,"source_verified":True,"same_event_verified":True,"excerpt":f"Synthetic committee confirmed public topic{chr(65+i)} in the decision document."})
+        s["fact_atoms"].append({"id":k,"claim":f"Committee confirmed public topic{chr(65+i)}","evidence_ids":[eid],"support_verified":True})
+    calls=[];stats={}
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            data=json.loads(payload[0]["text"]);assert "sentences" in schema["required"] and len(data)==1
+            g=data[0];gid=g["group"];calls.append((gid,g["target_words"]))
+            n={1:18,2:26,3:28}[gid]
+            return {"sentences":[{"group":gid,"sentence":" ".join(f"syntheticgroup{gid}word{i}" for i in range(n))+"."}]}
+    result=a.one_story(Model(),s,{"target_words":72,"min_words":68,"max_words":76},datetime.now(timezone.utc),stats)
+    assert calls==[(1,24),(2,27),(3,28)]
+    assert len(result["text"].split())==72 and stats["narration_depth_reallocated"]==2
+    assert stats.get("narration_sentence_repairs",0)==0
+
+def test_two_atom_group_can_have_two_distinct_complete_sentences_but_not_three():
+    s=test_story();atoms={x["id"]:x for x in s["fact_atoms"]};evidence={x["id"]:x for x in s["evidence"]}
+    g={"atom_ids":["atom0","atom1"],"min_words":10,"max_words":32}
+    text="Original context discusses one decision in this synthetic narrative. Another distinct administrative action concerns separate residents in this example."
+    reason,_=a.check_sentence(text,g,atoms,evidence," ".join(x["excerpt"] for x in s["evidence"]),[])
+    assert reason is None
+    reason,_=a.check_sentence(text+" Additional third statement.",g,atoms,evidence," ".join(x["excerpt"] for x in s["evidence"]),[])
+    assert reason=="sentence_structure"
+
+def test_last_group_must_meet_remaining_exact_story_floor():
+    groups=a.sentence_plan([{"id":f"a{i}"} for i in range(6)],72)
+    budget={"target_words":72,"min_words":68,"max_words":76}
+    bound=a.dynamic_group_bounds(groups,2,budget,36)
+    assert bound["min_words"]==32 and bound["target_words"]==32 and bound["max_words"]==32
+    with pytest.raises(a.NarrationHold,match="sentence_capacity"):
+        a.dynamic_group_bounds(groups,2,budget,35)

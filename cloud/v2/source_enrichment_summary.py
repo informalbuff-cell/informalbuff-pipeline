@@ -49,7 +49,7 @@ COUNT_KEYS.update({
     "structured_schema_type","structured_schema_enum","structured_schema_keys","structured_schema_bounds","structured_schema_count","structured_schema_identity","structured_schema_pattern",
     "structured_identity_repairs","structured_identity_schema_rejected","structured_identity_evidence_insufficient",
     "structured_extract_repairs","structured_extract_record_rejected","structured_support_repairs","structured_support_record_rejected",
-    "narration_slot_groups","narration_slot_repairs","narration_slot_slot_schema","narration_slot_slot_role_coverage","narration_slot_slot_token_format","narration_slot_slot_numeric","narration_slot_slot_copy","narration_slot_slot_packet_copy","narration_slot_slot_equivalence","narration_sentence_repairs","narration_copy_repairs","narration_short_repairs","narration_story_deterministic_passed"
+    "narration_slot_groups","narration_slot_repairs","narration_slot_slot_schema","narration_slot_slot_role_coverage","narration_slot_slot_token_format","narration_slot_slot_numeric","narration_slot_slot_copy","narration_slot_slot_packet_copy","narration_slot_slot_equivalence","narration_sentence_repairs","narration_copy_repairs","narration_short_repairs","narration_story_deterministic_passed","narration_depth_reallocated","narration_group_deterministic_passed","narration_group_words_not_approved"
 })
 COUNT_KEYS.update("narration_slot_native_"+x for x in {"response_length","response_json","response_duplicate_key","response_shape","response_request","schema_type","schema_enum","schema_keys","schema_bounds","schema_count","schema_identity","schema_pattern"})
 STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","scene_balance","lead_quality",

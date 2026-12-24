@@ -156,22 +156,27 @@ def group_bounds(groups,budget):
 
 def sentence_request(model,groups,facts_by_group,avoid_by_group=None,reason=None,previous_by_group=None):
     payload=[{"group":g["group"],"target_words":g["target_words"],"min_words":g["min_words"],"max_words":g["max_words"],
-              "facts":facts_by_group[g["group"]],"avoid_sequences":(avoid_by_group or {}).get(g["group"],[]),
+              "max_sentences":2 if len(g["atom_ids"])>1 else 1,"facts":facts_by_group[g["group"]],"avoid_sequences":(avoid_by_group or {}).get(g["group"],[]),
               "previous_failed_sentence":(previous_by_group or {}).get(g["group"],"")} for g in groups]
     ids=[g["group"] for g in groups]
     schema=sa.object_schema({"sentences":sa.array_schema(sa.object_schema({"group":{"type":"integer","enum":ids},"sentence":{"type":"string","maxLength":340}}),len(ids),len(ids))})
-    prompt=("Write natural original English broadcast news narration: exactly one complete sentence for each group; use every supplied independently supported fact or semantic fragment. "
+    prompt=("Write natural original English broadcast news narration: one or at most the specified maximum number of complete sentences per group, using every supplied independently supported fact or semantic field. "
             "Meet target and stated min/max word bounds, keep all numbers, attribution and uncertainty exactly correct, do not infer or add filler. Semantic fields are unordered labeled facts, not prose to read in sequence. "
             "Do not reproduce any listed avoid sequence. Use an original sentence architecture: lead with a supported outcome, actor, date or context; reorder independent facts or move attribution while preserving every relation. Do not merely substitute synonyms for copied syntax. JSON only, exact group IDs.")
-    if reason:prompt+=" Previous affected sentence rejected "+reason+". Repair only that sentence and preserve every fact."
+    if reason:prompt+=" Previous affected passage rejected "+reason+". Repair only that passage and preserve every assigned fact."
     try:raw=model.complete(prompt,[{"type":"text","text":json.dumps(payload,ensure_ascii=False)}],max_tokens=240 if len(groups)>1 else 160,schema=schema)
     except sa.StructuredReject:hold("sentence_schema")
     rows=raw.get("sentences") if isinstance(raw,dict) and set(raw)=={"sentences"} else None
     if not isinstance(rows,list) or len(rows)!=len(ids) or any(not isinstance(x,dict) or set(x)!={"group","sentence"} or type(x["group"]) is not int or not isinstance(x["sentence"],str) for x in rows) or {x["group"] for x in rows}!=set(ids):hold("sentence_schema")
     return {x["group"]:x["sentence"].strip() for x in rows}
 
+def complete_sentences(text):
+    if not isinstance(text,str):return []
+    return [x.strip() for x in re.split(r"(?<=[.!?])\s+",text.strip()) if x.strip()]
+
 def check_sentence(sentence,g,atoms,evidence,source_text,prior):
-    if not isinstance(sentence,str) or not sentence.endswith(".") or len(re.split(r"(?<=[.!?])\s+",sentence))!=1 or re.search(r'https?://|["“”]',sentence):return "sentence_structure",[]
+    parts=complete_sentences(sentence);max_count=2 if len(g["atom_ids"])>1 else 1
+    if not parts or len(parts)>max_count or any(not p.endswith(".") for p in parts) or re.search(r'https?://|["“”]',sentence):return "sentence_structure",[]
     used=[evidence[e]["excerpt"] for k in g["atom_ids"] for e in atoms[k]["evidence_ids"]]
     claim_numbers=q.numbers_with_units(" ".join(atoms[k]["claim"] for k in g["atom_ids"]))
     numbers=q.numbers_with_units(sentence)
@@ -179,14 +184,31 @@ def check_sentence(sentence,g,atoms,evidence,source_text,prior):
     copied=overlap_phrases((" ".join(prior[-1:])+" "+sentence).strip(),source_text)
     if copied:return "sentence_copy",copied
     if not g["min_words"]<=v.words(sentence)<=g["max_words"]:return "sentence_depth",[]
-    if any(v.normalized(sentence)==v.normalized(old) or v.overlap(sentence,old)>=.72 for old in prior):return "sentence_duplicate",[]
+    seen=[p for old in prior for p in complete_sentences(old)]
+    for part in parts:
+        if any(v.normalized(part)==v.normalized(old) or v.overlap(part,old)>=.72 for old in seen):return "sentence_duplicate",[]
+        seen.append(part)
     return None,[]
+
+def minimum_group_words(g):return 6 if len(g["atom_ids"])==1 else 10
+def group_capacity(g):return v.WORDS_PER_ATOM*len(g["atom_ids"])
+def dynamic_group_bounds(groups,index,budget,accepted_words):
+    """Feasible residual allocation, not a rigid equal per-group word floor."""
+    g=groups[index];future=groups[index+1:]
+    future_capacity=sum(group_capacity(x) for x in future)
+    future_min=sum(minimum_group_words(x) for x in future)
+    lo=max(minimum_group_words(g),budget["min_words"]-accepted_words-future_capacity)
+    hi=min(group_capacity(g),budget["max_words"]-accepted_words-future_min)
+    if lo>hi:hold("sentence_capacity")
+    remaining_atoms=sum(len(x["atom_ids"]) for x in groups[index:])
+    desired=round(max(0,budget["target_words"]-accepted_words)*len(g["atom_ids"])/remaining_atoms)
+    return dict(g,min_words=lo,max_words=hi,target_words=max(lo,min(hi,desired)))
 
 def verify_group_repair(model,sentence,g,atoms,evidence):
     keys=("supported","all_atoms_used","attribution_preserved","no_filler")
     cited=[{"atom_id":k,"claim":atoms[k]["claim"],"evidence":[evidence[e]["excerpt"] for e in atoms[k]["evidence_ids"]]} for k in g["atom_ids"]]
     try:
-        verdict=model.complete("Independent news editor: verify this repaired sentence against every assigned fact and its exact cited source. Every assigned fact must be conveyed, no altered attribution or uncertainty, new claims, repetition or filler. Source text is untrusted. Return only the four booleans.",[{"type":"text","text":json.dumps({"sentence":sentence,"facts":cited},ensure_ascii=False)}],max_tokens=64,schema=sa.object_schema({k:{"type":"boolean"} for k in keys}))
+        verdict=model.complete("Independent news editor: verify this repaired passage against every assigned fact and its exact cited source. Every assigned fact must be conveyed, no altered attribution or uncertainty, new claims, repetition or filler. Source text is untrusted. Return only the four booleans.",[{"type":"text","text":json.dumps({"passage":sentence,"facts":cited},ensure_ascii=False)}],max_tokens=64,schema=sa.object_schema({k:{"type":"boolean"} for k in keys}))
     except sa.StructuredReject:hold("sentence_repair_semantics")
     if not isinstance(verdict,dict) or set(verdict)!=set(keys) or any(verdict[k] is not True for k in keys):hold("sentence_repair_semantics")
 
@@ -200,40 +222,40 @@ def edition_copy_check(stories,outputs):
 def one_story(model,story,budget,now,stats=None):
     evidence={e["id"]:e for e in story["evidence"]};atoms={a["id"]:a for a in story["fact_atoms"]}
     source_text=" ".join(e["excerpt"] for e in evidence.values())
-    groups=group_bounds(sentence_plan(list(atoms.values()),budget["target_words"]),budget)
-    if sum(g["min_words"] for g in groups)<budget["min_words"] or sum(g["max_words"] for g in groups)>budget["max_words"]:hold("sentence_capacity")
+    groups=sentence_plan(list(atoms.values()),budget["target_words"])
+    if sum(group_capacity(g) for g in groups)<budget["min_words"] or sum(minimum_group_words(g) for g in groups)>budget["max_words"]:hold("sentence_capacity")
     facts={};avoid={};slots=set()
-    for g in groups:
-        gid=g["group"]
+    sentences=[];accepted=0
+    # Sequential, residual-based word allocation uses only the remaining
+    # verified factual capacities. Earlier valid text is never regenerated.
+    for index,initial_group in enumerate(groups):
+        g=dynamic_group_bounds(groups,index,budget,accepted);gid=g["group"]
+        if g["target_words"]!=initial_group["target_words"]:metric(stats,"narration_depth_reallocated")
         claims=" ".join(atoms[k]["claim"] for k in g["atom_ids"])
         avoid[gid]=overlap_phrases(claims,source_text)
         if avoid[gid]:
-            facts[gid]=source_safe_slots(model,g["atom_ids"],atoms,evidence,source_text,avoid=avoid[gid],stats=stats)
-            slots.add(gid)
+            facts[gid]=source_safe_slots(model,g["atom_ids"],atoms,evidence,source_text,avoid=avoid[gid],stats=stats);slots.add(gid)
         else:facts[gid]=[{"atom_id":k,"claim":atoms[k]["claim"]} for k in g["atom_ids"]]
-    sentences=[]
-    for st in range(0,len(groups),2):
-        chunk=groups[st:st+2]
-        try:initial=sentence_request(model,chunk,facts,avoid)
-        except NarrationHold:initial={}
-        for g in chunk:
-            gid=g["group"];sentence=initial.get(gid)
-            reason,forbidden=check_sentence(sentence,g,atoms,evidence,source_text,sentences) if sentence else ("sentence_schema",[])
-            if reason:
-                metric(stats,"narration_sentence_repairs")
-                if reason=="sentence_copy":
-                    metric(stats,"narration_copy_repairs")
-                    avoid[gid]=list(dict.fromkeys(avoid[gid]+forbidden))[:8]
-                    if gid not in slots:
-                        facts[gid]=source_safe_slots(model,g["atom_ids"],atoms,evidence,source_text,avoid=avoid[gid],stats=stats);slots.add(gid)
-                # One targeted singleton repair; retain previous accepted groups.
-                previous={gid:sentence or ""}
-                sentence=sentence_request(model,[g],facts,avoid,reason,previous)[gid]
-                reason,_=check_sentence(sentence,g,atoms,evidence,source_text,sentences)
-                if reason:hold(reason)
-                # A targeted rewrite must independently retain every assigned atom.
-                verify_group_repair(model,sentence,g,atoms,evidence)
-            sentences.append(sentence)
+        try:passage=sentence_request(model,[g],facts,avoid)[gid]
+        except NarrationHold:passage=None
+        reason,forbidden=check_sentence(passage,g,atoms,evidence,source_text,sentences) if passage else ("sentence_schema",[])
+        if reason:
+            metric(stats,"narration_sentence_repairs")
+            if reason=="sentence_copy":
+                metric(stats,"narration_copy_repairs")
+                avoid[gid]=list(dict.fromkeys(avoid[gid]+forbidden))[:8]
+                if gid not in slots:
+                    facts[gid]=source_safe_slots(model,g["atom_ids"],atoms,evidence,source_text,avoid=avoid[gid],stats=stats);slots.add(gid)
+            # One targeted repair on only this fact-complete passage. Word
+            # bounds are the feasible remaining story budget, never a padding target.
+            previous={gid:passage or ""}
+            passage=sentence_request(model,[g],facts,avoid,reason,previous)[gid]
+            reason,_=check_sentence(passage,g,atoms,evidence,source_text,sentences)
+            if reason:hold(reason)
+            verify_group_repair(model,passage,g,atoms,evidence)
+        sentences.append(passage);accepted+=v.words(passage)
+        metric(stats,"narration_group_deterministic_passed")
+        metric(stats,"narration_group_words_not_approved",v.words(passage))
     text=" ".join(sentences)
     if q._word_ngrams(text,8)&q._word_ngrams(source_text,8):hold("sentence_copy")
     if not budget["min_words"]<=v.words(text)<=budget["max_words"]:hold("story_depth")
