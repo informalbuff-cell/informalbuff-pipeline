@@ -1,0 +1,33 @@
+name: v2-publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: "Edition to prepare"
+        required: true
+        default: morning
+        type: choice
+        options: [morning, evening]
+      confirm:
+        description: "Must equal I_APPROVE_RELEASE to leave dry-run; do not use until owner approves"
+        required: true
+        default: "DRY_RUN"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download latest QA artifact (manual input required)
+        run: |
+          echo "This workflow is disabled by default. It only runs dry-run unless confirm equals I_APPROVE_RELEASE."
+          echo "Use cloud/v2/publish.py with verified QA artifact paths after owner approval."
+          exit 0

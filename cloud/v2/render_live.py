@@ -17,7 +17,7 @@ import subprocess
 from functools import lru_cache
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 P = pathlib.Path(__file__).resolve().parent
 W, H, FPS = 720, 1280, 30
@@ -591,6 +591,28 @@ def draw_scene(im, d, item, p, accent, idx):
 
 # ---------------- frame composition ----------------
 
+def media_background(item):
+    """Load an allowlisted real photo and put a cinematic dark scrim over it."""
+    m = item.get("media") or {}
+    rel = m.get("path")
+    if not rel:
+        return None
+    p = P / rel
+    if not p.exists():
+        return None
+    try:
+        img = Image.open(p).convert("RGB")
+        img = ImageOps.fit(img, (W, H), method=Image.Resampling.LANCZOS)
+    except Exception:
+        return None
+    arr = np.asarray(img).astype(np.float32)
+    y = np.linspace(0, 1, H)[:, None]
+    # strong top/bottom scrims, slightly tinted toward the brand navy
+    alpha = 0.42 + 0.33 * np.clip((0.30 - y) / 0.30, 0, 1) + 0.28 * np.clip((y - 0.56) / 0.36, 0, 1)
+    arr = arr * (1 - alpha[:, :, None]) + np.array([4, 13, 22], dtype=np.float32) * alpha[:, :, None]
+    return Image.fromarray(np.clip(arr, 0, 255).astype("uint8"), "RGB")
+
+
 def header(d, rank, category, date_label, accent):
     text(d, 36, 31, "INFORMALBUFF", 27, "bold", WHITE, 320)
     text(d, 684, 38, date_label, 18, "mono", MUTED, 250, "ra")
@@ -622,7 +644,11 @@ def fact_block(d, item, accent):
         return
     label = SCENE_LABEL.get(item.get("visual_scene") or "generic", "LIVE NEWS")
     text(d, 38, 742, label, 68, "display", accent, 644, minsize=40)
-    text(d, 40, 826, "ORIGINAL ILLUSTRATION  •  NO EVENT FOOTAGE", 18, "mono", MUTED, 640)
+    if item.get("media"):
+        m = item["media"]
+        text(d, 40, 826, f"RIGHTS-CLEARED PHOTO  •  {m.get('license','').upper()} {m.get('license_version','')}  •  NOT EVENT FOOTAGE", 18, "mono", MUTED, 640)
+    else:
+        text(d, 40, 826, "ORIGINAL ILLUSTRATION  •  NO EVENT FOOTAGE", 18, "mono", MUTED, 640)
 
 
 def caption_block(d, item, accent):
@@ -633,11 +659,16 @@ def caption_block(d, item, accent):
 
 def story_frame(idx: int, item: dict, p: float, brief: dict):
     accent = ACC[(idx - 1) % len(ACC)]
-    im = BGS[(idx - 1) % len(BGS)].copy()
+    media = media_background(item)
+    im = media if media is not None else BGS[(idx - 1) % len(BGS)].copy()
     d = ImageDraw.Draw(im)
     header(d, idx, item.get("category", "NEWS"), brief.get("date_label", ""), accent)
     block(d, 38, 132, item.get("head", ""), "display", 48, WHITE, 644, max_lines=3, line_gap=0.99, minsize=34)
-    draw_scene(im, d, item, p, accent, idx)
+    if media is not None:
+        m = item.get("media") or {}
+        text(d, 38, ART_BOTTOM - 32, f"PHOTO: {m.get('attribution','')}  •  NOT EVENT FOOTAGE", 18, "mono", MUTED, 644)
+    else:
+        draw_scene(im, d, item, p, accent, idx)
     fact_block(d, item, accent)
     caption_block(d, item, accent)
     if p < 0.07:
@@ -692,9 +723,11 @@ def ending_frame(brief: dict, p: float):
 def cover(brief: dict):
     item = brief["items"][0]
     accent = ACC[0]
-    im = BGS[0].copy()
-    tmp = ImageDraw.Draw(im)
-    draw_scene(im, tmp, item, 0.42, accent, 1)
+    im = media_background(item)
+    if im is None:
+        im = BGS[0].copy()
+        tmp = ImageDraw.Draw(im)
+        draw_scene(im, tmp, item, 0.42, accent, 1)
     d = ImageDraw.Draw(im)
     for yy in range(0, 330, 4):
         d.line((0, yy, W, yy), fill=mix((4, 14, 23), (6, 18, 27), yy / 330))

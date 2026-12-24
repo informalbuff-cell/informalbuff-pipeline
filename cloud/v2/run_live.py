@@ -24,6 +24,7 @@ FONTS = ROOT / "fonts" / "artifacts"
 sys.path.insert(0, str(ROOT))
 import live_news  # noqa: E402
 import live_rights  # noqa: E402
+import media_resolver  # noqa: E402
 
 MODEL_SHA = {
     "kokoro-v1.0.int8.onnx": "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c",
@@ -138,7 +139,14 @@ def main() -> int:
     rights_summary = live_rights.validate_live_brief(brief)
     ledger = live_rights.build_live_rights_ledger(brief)
     (out / "rights-ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
-    print("[live] live brief verified:", rights_summary, flush=True)
+    # Rights-cleared real photo search; fall back per story to original scenes.
+    t_media = time.time()
+    brief = media_resolver.resolve_media(brief, work, out, out / "rights-ledger.json")
+    timings["media_resolution_s"] = round(time.time() - t_media, 2)
+    rights_summary = live_rights.validate_live_brief(brief)
+    ledger = live_rights.build_live_rights_ledger(brief)
+    (out / "rights-ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n")
+    print("[live] live brief verified:", rights_summary, "photos", len(ledger.get("media") or []), flush=True)
 
     # 2. Verify approved Kokoro model before narration.
     model_dir = Path(os.environ.get("KOKORO_MODEL_DIR", "/workspace/shared/adam-voice-models"))
@@ -208,7 +216,9 @@ def main() -> int:
             fresh_hours.append(None)
     voice_ratio = timing.get("voice_to_music_dB")
     scenes = [str(i.get("visual_scene") or "generic") for i in brief["items"]]
-    map_items = [i for i in brief["items"] if i.get("visual_scene") in ("map_tanker", "map_weather", "trade_chip", "map_geo") and i.get("map_countries")]
+    map_items = [i for i in brief["items"] if not i.get("media") and i.get("visual_scene") in ("map_tanker", "map_weather", "trade_chip", "map_geo") and i.get("map_countries")]
+    media_items = [i for i in brief["items"] if i.get("media")]
+    media_ok = all((i["media"].get("license") or "").lower() in {"cc0", "pdm", "by", "by-sa"} and len(str(i["media"].get("sha256") or "")) == 64 for i in media_items)
     all_facts = [f for i in brief["items"] for f in (i.get("facts") or [])]
     facts_ok = all(isinstance(f, dict) and f.get("verified") is True and str(f.get("value") or "").lower() in str(f.get("context") or "").lower() for f in all_facts)
     map_data_ok = bool((ledger.get("map_data") or {}).get("license")) if map_items else False
@@ -244,12 +254,16 @@ def main() -> int:
         "stories": len(brief["items"]),
         "freshness_hours": fresh_hours,
         "freshness_ok": all(h is not None and 0 <= h <= 48.5 for h in fresh_hours),
-        "visuals": "original code-generated illustrations + Natural Earth public-domain maps",
+        "visuals": "rights-cleared real photos + original code-generated illustrations + Natural Earth public-domain maps",
+        "visual_types": sorted({str(i.get("visual_type") or "") for i in brief["items"]}),
+        "media_photos": len(media_items),
+        "media_verified_ok": bool(media_ok),
+        "media_license_list": sorted({str((i.get("media") or {}).get("license") or "") for i in media_items}),
         "visual_scenes": scenes,
         "visual_scene_count": len(set(scenes)),
         "visual_diversity_ok": len(set(scenes)) >= 4,
         "map_scenes": [i["visual_scene"] for i in map_items],
-        "maps_ok": len(map_items) >= 1 and map_data_ok,
+        "maps_ok": bool(map_data_ok) if map_items else True,
         "map_data": ledger.get("map_data"),
         "facts_count": len(all_facts),
         "facts_verified_ok": bool(facts_ok),
@@ -274,7 +288,7 @@ def main() -> int:
     hard_gates = ("decoded_ok", "duration_ok", "sample_rate_ok", "resolution_ok", "fps_ok", "codec_ok",
                   "loudness_target_ok", "peak_target_ok", "clipping_ok", "voice_music_balance_ok",
                   "natural_voice_ok", "captions_ok", "thumbnail_ok", "rights_ok", "freshness_ok",
-                  "visual_diversity_ok", "maps_ok", "facts_verified_ok")
+                  "visual_diversity_ok", "maps_ok", "facts_verified_ok", "media_verified_ok")
     qa["gates"] = {g: bool(qa[g]) for g in hard_gates}
     qa["passed"] = all(qa["gates"].values()) and qa["sources_verified"] == 10 and qa["stories"] == 10
     (out / "render-qa.json").write_text(json.dumps(qa, indent=2) + "\n")

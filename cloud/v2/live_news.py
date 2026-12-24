@@ -280,7 +280,7 @@ def _spoken_title(title: str) -> str:
 
 
 FACT_RE = re.compile(
-    r"(?<![\w.])(\$?\d[\d,]*(?:\.\d+)?\s*(?:%|percent|billion|million|trillion|thousand|km|kilomet(?:er|re)s?|"
+    r"(?<![\w.])(\$?\d[\d,]*(?:\.\d+)?\s*(?:%|percent|km/h|kmh|kph|mph|billion|million|trillion|thousand|km|kilomet(?:er|re)s?|"
     r"miles?|years?|days?|hours?|minutes?|seconds?|people|tankers?|ships?|countries|tonnes?|tons?|degrees?|feet|metres?|meters?))",
     re.I,
 )
@@ -405,6 +405,35 @@ def classify_scene(title: str, countries: list[str]) -> str:
     return "generic"
 
 
+def extract_context_sentences(body: str, title: str, incipit: str, limit: int = 4) -> list[dict]:
+    """Return literal complete body sentences relevant to the headline."""
+    raw = TAG_RE.sub(" ", body or "")
+    raw = html.unescape(re.sub(r"\s+", " ", raw)).strip()
+    key_tokens = _tokens(title)
+    bad = ("subscribe", "newsletter", "sign up", "cookie", "advertisement", "read more", "click here",
+           "all rights reserved", "copyright", "follow us", "download the app", "photo:", "image:")
+    out: list[dict] = []
+    for sent in re.split(r"(?<=[.!?])\s+", raw):
+        s = " ".join(sent.split()).strip()
+        if not s or s[-1] not in ".!?":
+            continue
+        words = s.split()
+        if len(words) < 10 or len(words) > 38:
+            continue
+        low = s.lower()
+        if any(b in low for b in bad):
+            continue
+        toks = _tokens(s)
+        if key_tokens and not (toks & key_tokens):
+            continue
+        if s.lower() not in raw.lower():
+            continue
+        out.append({"text": s, "source_field": "body", "verified": True})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _hook_phrase(title: str) -> str:
     """Use a complete headline fragment: after a colon when available, else full."""
     s = " ".join((title or "").split()).strip().strip("\"'“”")
@@ -433,6 +462,7 @@ def build_live_brief(out_path: Path) -> dict:
             fact["source_url"] = st["url"]
         countries = find_countries(" ".join([title, st.get("incipit") or "", body[:500]]))
         scene = classify_scene(title, countries)
+        context_sentences = extract_context_sentences(body, title, st.get("incipit") or "")
         items.append({
             "rank": i,
             "category": topic,
@@ -447,6 +477,7 @@ def build_live_brief(out_path: Path) -> dict:
             "visual_scene": scene,
             "map_countries": countries,
             "facts": facts,
+            "context_sentences": context_sentences,
             "visual_license": "original_project_generated",
             "visual_attribution": "InformalBuff original code-generated illustration/map composition; no event footage or publisher image used",
             "verification": st.get("verification") or {},
@@ -454,7 +485,8 @@ def build_live_brief(out_path: Path) -> dict:
     hook_candidates = [i for i in items if len(str(i["head"]).split()) <= 14][:2]
     if len(hook_candidates) < 2:
         hook_candidates = items[:2]
-    hook = f"{_hook_phrase(str(hook_candidates[0]['head']))}. {_hook_phrase(str(hook_candidates[1]['head']))}. Ten stories follow."
+    top = hook_candidates[0]
+    hook = f"{_hook_phrase(str(top['head']))}. Ten stories in one minute."
     brief = {
         "kind": "top10_live_v2",
         "edition": f"{date_label} • LIVE NEWS EDITION",

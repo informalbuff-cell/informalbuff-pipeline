@@ -1,0 +1,31 @@
+name: v2-ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install -q -r cloud/v2/requirements.txt
+      - name: V2 unit and contract tests
+        run: python -m pytest -q cloud/v2/tests
+      - name: Compile check
+        run: python -m py_compile cloud/v2/live_news.py cloud/v2/live_rights.py cloud/v2/media_resolver.py cloud/v2/audio_live.py cloud/v2/render_live.py cloud/v2/run_live.py cloud/v2/long_form.py cloud/v2/audio_long.py cloud/v2/render_long.py cloud/v2/run_long.py cloud/v2/publish.py cloud/v2/schedule.py cloud/v2/publishing/buffer_live.py cloud/v2/publishing/youtube_oauth.py
+      - name: Publishing dry-run contract (no network writes)
+        run: |
+          printf 'x%.0s' {1..200} > /tmp/short.mp4
+          INFORMALBUFF_PUBLISHING_ENABLED=false python cloud/v2/publish.py --edition morning --short /tmp/short.mp4 > /tmp/publish-dryrun.json
+          python3 -c 'import json; d=json.load(open("/tmp/publish-dryrun.json")); assert d["dry_run"] is True and {r["platform"] for r in d["results"]} == {"instagram","facebook","youtube"}; print("publish dry-run contract OK")'
