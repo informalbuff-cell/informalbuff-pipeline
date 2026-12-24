@@ -1,7 +1,7 @@
 {
   "edition": "evening",
-  "requested_at": "2026-12-24T06:15:00+00:00",
-  "request_id": "evening-short-script-cap",
+  "requested_at": "2026-12-24T06:45:00+00:00",
+  "request_id": "evening-final-media-and-outro",
   "publishing_disabled": true,
   "note": "Isolated feature-branch QA request. No live publishing."
 }

@@ -509,7 +509,7 @@ def build_live_brief(out_path: Path) -> dict:
             "visuals": "original code-generated story scenes, Natural Earth public-domain maps where applicable; publisher media ignored",
         },
         "hook": hook,
-        "outro": "That's your live briefing. Stay curious.",
+        "outro": "That's your live briefing. Full sources are listed with this briefing. Stay curious.",
         "items": items,
     }
     out_path.write_text(json.dumps(brief, indent=2, ensure_ascii=False) + "\n")

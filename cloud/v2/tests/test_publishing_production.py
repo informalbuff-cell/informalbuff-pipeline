@@ -82,7 +82,7 @@ def test_youtube_dry_run_and_metadata():
 def test_media_resolver_blocks_noncommercial_and_matches_terms():
     assert media_resolver.ALLOWED_LICENSES == {"cc0", "pdm", "by", "by-sa"}
     assert "by-nc" not in media_resolver.ALLOWED_LICENSES
-    assert "parliament" not in media_resolver.ACCEPT_SCENES and "map_weather" in media_resolver.ACCEPT_SCENES
+    assert "parliament" not in media_resolver.ACCEPT_SCENES and "map_weather" in media_resolver.ACCEPT_SCENES and "trade_chip" not in media_resolver.ACCEPT_SCENES
     assert media_resolver._relevant(["oil", "tanker"], {"title": "Oil tanker in South Portland", "tags": []})
     assert not media_resolver._relevant(["oil", "tanker"], {"title": "Mountain sunset", "tags": []})
     assert not media_resolver._relevant(["semiconductor", "chip"], {"title": "Agilent oscilloscope teardown", "tags": [{"name": "chip"}]})

@@ -30,7 +30,7 @@ ALLOWED_LICENSES = {"cc0", "pdm", "by", "by-sa"}
 # Generic real photos are only admitted where a clearly illustrative image is
 # editorially appropriate. Person/politics/court/abstract stories use maps or
 # original illustrations instead of unrelated stock photos.
-ACCEPT_SCENES = {"map_weather", "data_breach", "screen", "phone", "space", "science", "trade_chip", "map_tanker", "protest", "culture", "console"}
+ACCEPT_SCENES = {"map_weather", "data_breach", "screen", "phone", "space", "science", "map_tanker", "protest", "culture", "console"}
 STOP = {
     "the", "a", "an", "and", "or", "of", "to", "in", "for", "on", "at", "by", "from", "with", "is", "are",
     "was", "were", "after", "over", "into", "as", "its", "it", "this", "that", "new", "says", "say", "said",
