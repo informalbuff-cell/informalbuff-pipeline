@@ -1,0 +1,55 @@
+name: Synthetic Antigravity script / GitHub render proof
+on:
+  push:
+    branches: [test/antigravity-synthetic-compare]
+    paths: [cloud/v2/qa_requests/antigravity-synthetic-render-once.json]
+permissions:
+  contents: read
+concurrency:
+  group: synthetic-antigravity-render-only
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      INFORMALBUFF_PUBLISHING_ENABLED: 'false'
+      COMPARISON_ROOT: ${{ runner.temp }}/antigravity-review
+      KOKORO_MODEL_DIR: ${{ runner.temp }}/antigravity-review/model
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install existing renderer runtime in ephemeral runner
+        run: |
+          umask 077
+          mkdir -p "$KOKORO_MODEL_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg espeak-ng
+          python -m pip install -q -r cloud/v2/requirements.txt
+      - name: Verify exact existing Kokoro voice assets
+        run: |
+          curl --fail --location --max-time 180 --max-filesize 150000000 https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.int8.onnx -o "$KOKORO_MODEL_DIR/kokoro-v1.0.int8.onnx"
+          curl --fail --location --max-time 180 --max-filesize 40000000 https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin -o "$KOKORO_MODEL_DIR/voices-v1.0.bin"
+          echo "ae315a79b623f244700e4afb9246c46a26066782e049ba174bf3ba433970ee9c  $KOKORO_MODEL_DIR/kokoro-v1.0.int8.onnx" | sha256sum -c -
+          echo "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  $KOKORO_MODEL_DIR/voices-v1.0.bin" | sha256sum -c -
+      - name: Actual private offline renderer, narration only, decode and encrypt
+        run: |
+          PYTHON="$(command -v python)"
+          sudo --preserve-env=COMPARISON_ROOT,KOKORO_MODEL_DIR,INFORMALBUFF_PUBLISHING_ENABLED unshare --net -- "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/synthetic_antigravity_compare.py"
+          sudo chown "$USER" "$COMPARISON_ROOT/comparison.enc"
+          test "$(head -c4 "$COMPARISON_ROOT/comparison.enc")" = IBP1
+      - name: Upload encrypted review only
+        uses: actions/upload-artifact@v4
+        with:
+          name: antigravity-fictional-review-encrypted
+          path: ${{ runner.temp }}/antigravity-review/comparison.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Always erase all plaintext and temporary model files
+        if: always()
+        run: sudo rm -rf -- "$COMPARISON_ROOT"
+# No live news, production gating change, secret, music, repo update, or posting.
