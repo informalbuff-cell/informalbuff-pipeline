@@ -24,8 +24,13 @@ from publishing.buffer_live import BufferClient, BufferError, LivePublishingDisa
 from publishing.youtube_oauth import YouTubeError, YouTubeOAuth, YouTubeUploadDisabled, build_metadata  # noqa: E402
 
 
-def make_plan(edition: str, short_path: str, long_path: str | None, captions: dict) -> list[dict]:
-    slot = slot_for(edition)
+def durable_ledger_ready() -> bool:
+    """No verified transactional cross-run provider ledger is provisioned."""
+    return False
+
+
+def make_plan(edition: str, short_path: str, long_path: str | None, captions: dict, *, slot_date: str | None = None) -> list[dict]:
+    slot = slot_for(edition, local_date=slot_date)
     plan = []
     for platform, kind in PLATFORMS[edition].items():
         key = idempotency_key(slot.slot_key, platform)
@@ -38,10 +43,11 @@ def make_plan(edition: str, short_path: str, long_path: str | None, captions: di
     return plan
 
 
-def _run(edition: str, short_path: str, long_path: str | None, config_path: str | None, receipts_path: str | None, live: bool = False) -> dict:
+def _run(edition: str, short_path: str, long_path: str | None, config_path: str | None, receipts_path: str | None, live: bool = False, *, slot_date: str | None = None) -> dict:
     cfg = load_config(Path(config_path) if config_path else None)
     captions = {}
-    plan = make_plan(edition, short_path, long_path, captions)
+    slot_date=slot_for(edition,local_date=slot_date).local_date
+    plan = make_plan(edition, short_path, long_path, captions,slot_date=slot_date)
     # fill captions from companion file if present
     for p in (Path(short_path).parent / "platform-captions.json", Path(short_path).parent / "captions.json"):
         if p.exists():
@@ -49,7 +55,7 @@ def _run(edition: str, short_path: str, long_path: str | None, config_path: str 
                 captions = json.loads(p.read_text())
             except Exception:
                 pass
-    plan = make_plan(edition, short_path, long_path, captions)
+    plan = make_plan(edition, short_path, long_path, captions,slot_date=slot_date)
     enabled = bool(cfg.get("enabled")) and cfg.get("dry_run", True) is False and bool(live) and os.environ.get("INFORMALBUFF_PUBLISHING_ENABLED", "").lower() == "true"
     summary = {"edition": edition, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "live": enabled, "dry_run": not enabled, "config_enabled": bool(cfg.get("enabled")), "plan": plan, "results": []}
     if not enabled:
@@ -57,6 +63,11 @@ def _run(edition: str, short_path: str, long_path: str | None, config_path: str 
             summary["results"].append({"idempotency_key": item["idempotency_key"], "platform": item["platform"], "status": "DRY_RUN"})
         if not captions:
             summary["warning"] = "no captions found yet; plan uses empty captions in dry-run"
+        return summary
+    # Internal entrypoint also fails closed: a local JSON receipt file is not a cross-run transaction ledger.
+    if not durable_ledger_ready():
+        summary["error"] = "Live held pending persistent transactional ledger and provider reconciliation"
+        summary["live"] = False
         return summary
     if not receipts_path:
         summary["error"] = "Live requires approved durable receipts path"; return summary
@@ -68,8 +79,13 @@ def _run(edition: str, short_path: str, long_path: str | None, config_path: str 
     store = ReceiptStore(Path(receipts_path))
     if all(store.should_skip(i["idempotency_key"]) for i in plan):
         summary["results"] = [{"platform":i["platform"],"idempotency_key":i["idempotency_key"],"status":"SKIPPED_IDEMPOTENT"} for i in plan]; return summary
+    required={i["platform"] for i in plan if i["platform"] in ("instagram","facebook","youtube")}
+    approved_org=cfg.get("buffer_organization_id")
+    approved_ids=cfg.get("channels")
+    if not approved_org or not isinstance(approved_ids,dict) or not all(isinstance(approved_ids.get(k),str) and approved_ids[k] for k in required):
+        summary["error"]="Exact approved organization/channel IDs required";return summary
     bclient = BufferClient(live=True)
-    check = bclient.check()
+    check = bclient.check(approved_org=approved_org,approved_ids=approved_ids,required=required)
     if not check.get("ok"):
         summary["error"] = "Buffer channel check failed; refusing to publish"
         summary["buffer_check"] = check
@@ -162,15 +178,17 @@ def release_ready(path: Path, kind: str) -> bool:
     except (OSError, ValueError, TypeError):
         return False
 
-def run(edition: str, short_path: str, long_path: str | None, config_path: str | None, receipts_path: str | None, live: bool = False) -> dict:
+def run(edition: str, short_path: str, long_path: str | None, config_path: str | None, receipts_path: str | None, live: bool = False, *, slot_date: str | None = None) -> dict:
     cfg = load_config(Path(config_path) if config_path else None)
     active = bool(live) and cfg.get("enabled") is True and cfg.get("dry_run", True) is False and os.environ.get("INFORMALBUFF_PUBLISHING_ENABLED","").lower()=="true"
     if not active:
-        return _run(edition,short_path,long_path,config_path,receipts_path,live=False)
-    if not receipts_path or os.environ.get("INFORMALBUFF_DURABLE_RECEIPTS_CONFIRMED","").lower()!="true":
-        return {"error":"Shared durable receipts store must be verified before live execution","live":False,"results":[]}
-    with receipt_lock(Path(receipts_path)):
-        return _run(edition,short_path,long_path,config_path,receipts_path,live=True)
+        return _run(edition,short_path,long_path,config_path,receipts_path,live=False,slot_date=slot_date)
+    if slot_date is None:
+        return {"error":"Explicit frozen IST slot date required","live":False,"results":[]}
+    try:slot_for(edition,local_date=slot_date)
+    except ValueError:return {"error":"Invalid IST slot date","live":False,"results":[]}
+    # No verified external transactional ledger exists. An env flag or local runner file is not durable multi-run state.
+    return {"error":"Live held pending persistent transactional ledger and provider reconciliation","live":False,"results":[]}
 
 def main():
     ap = argparse.ArgumentParser()
@@ -179,11 +197,12 @@ def main():
     ap.add_argument("--long", default="")
     ap.add_argument("--config", default="")
     ap.add_argument("--receipts", default="")
+    ap.add_argument("--slot-date", default="",help="Frozen IST date YYYY-MM-DD; required for future live handoff")
     ap.add_argument("--live", action="store_true")
     args = ap.parse_args()
-    out = run(args.edition, args.short, args.long or None, args.config or None, args.receipts or None, live=args.live)
+    out = run(args.edition, args.short, args.long or None, args.config or None, args.receipts or None, live=args.live,slot_date=args.slot_date or None)
     print(json.dumps(out, indent=2))
-    if out.get("error"):
+    if out.get("error") or any(r.get("status","").startswith(("ERROR","UNCERTAIN","HELD","DISABLED")) for r in out.get("results",[])):
         sys.exit(1)
 
 

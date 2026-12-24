@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import os
 import tempfile
 from dataclasses import dataclass, asdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -35,12 +35,16 @@ class Slot:
         return asdict(self)
 
 
-def slot_for(edition: str, now: datetime | None = None) -> Slot:
+def slot_for(edition: str, now: datetime | None = None, *, local_date: str | None = None) -> Slot:
     if edition not in SLOTS:
         raise ValueError(f"unknown edition {edition}")
-    now = (now or datetime.now(timezone.utc)).astimezone(IST)
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None or now.utcoffset() is None: raise ValueError("aware time required")
+    now = now.astimezone(IST)
     spec = SLOTS[edition]
-    due_local = now.replace(hour=spec["hour"], minute=spec["minute"], second=0, microsecond=0)
+    d = date.fromisoformat(local_date) if local_date is not None else now.date()
+    if local_date is not None and d.isoformat()!=local_date: raise ValueError("canonical ISO date required")
+    due_local = datetime(d.year,d.month,d.day,spec["hour"],spec["minute"],tzinfo=IST)
     return Slot(
         edition=edition,
         local_date=due_local.strftime("%Y-%m-%d"),
@@ -110,3 +114,27 @@ def receipt_lock(path: Path):
         fcntl.flock(lock, fcntl.LOCK_EX)
         try: yield
         finally: fcntl.flock(lock, fcntl.LOCK_UN)
+
+# Proposed pre-generation times; defining them does not activate any workflow.
+CRON_EDITION={"30 23 * * *":"morning","30 11 * * *":"evening"}
+def pregen_plan(cron: str, now: datetime | None = None) -> dict:
+    if cron not in CRON_EDITION: raise ValueError("unknown pre-generation cron")
+    now=now or datetime.now(timezone.utc)
+    slot=slot_for(CRON_EDITION[cron],now)
+    due=datetime.fromisoformat(slot.due_utc)
+    ready=due-timedelta(hours=2)<=now<due
+    return {**slot.as_dict(),"ready":ready,"reason":None if ready else "OUTSIDE_SLOT_WINDOW","publishing_enabled":False}
+
+if __name__=="__main__":
+    import argparse,sys
+    ap=argparse.ArgumentParser(description="Dry-run frozen IST scheduling slot; never publishes")
+    ap.add_argument("--cron",required=True,choices=list(CRON_EDITION))
+    ap.add_argument("--at",default="")
+    args=ap.parse_args()
+    try:
+        plan=pregen_plan(args.cron,datetime.fromisoformat(args.at) if args.at else None)
+        print(json.dumps(plan,indent=2))
+        sys.exit(0 if plan["ready"] else 2)
+    except ValueError as exc:
+        print(json.dumps({"ready":False,"reason":str(exc),"publishing_enabled":False}))
+        sys.exit(2)

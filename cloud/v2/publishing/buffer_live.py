@@ -41,14 +41,17 @@ EXPECTED_CHANNELS = {
 }
 
 
-def match_channels(channels: list[dict]) -> dict:
-    out = {}
-    for service, names in EXPECTED_CHANNELS.items():
-        wanted = {_norm(n) for n in names}
-        found = [c for c in channels if str(c.get("service") or "").lower() == service and _norm(c.get("name") or "") in wanted | {_norm(c.get("displayName") or "")}]
-        out[service] = found[0] if found else None
+def match_channels(channels: list[dict], approved_ids: dict | None = None) -> dict:
+    out={}
+    for service,names in EXPECTED_CHANNELS.items():
+        wanted={_norm(n) for n in names}
+        candidates=[c for c in channels if str(c.get("service") or "").lower()==service
+                    and bool(wanted & {_norm(c.get("name") or ""),_norm(c.get("displayName") or "")})]
+        if approved_ids is not None:
+            expected=approved_ids.get(service)
+            candidates=[c for c in candidates if expected and str(c.get("id"))==str(expected)]
+        out[service]=candidates[0] if len(candidates)==1 else None
     return out
-
 
 def build_post_input(channel: dict, text: str, asset_id: str, *, title: str = "", privacy: str = "private", due_at: str | None = None) -> dict:
     """Build the smallest supported createPost input for each service."""
@@ -107,31 +110,43 @@ class BufferClient:
         return list((d.get("account") or {}).get("organizations") or [])
 
     def channels(self, org_id: str) -> list[dict]:
-        q = """query Channels($org: OrganizationId!) { channels(input: {organizationId: $org}) { id name displayName service type descriptor scopes allowedActions isQueuePaused isLocked products externalLink } }"""
+        q = """query Channels($org: OrganizationId!) { channels(input: {organizationId: $org}) { id name displayName service type descriptor scopes allowedActions isQueuePaused isLocked isDisconnected products externalLink } }"""
         d = self._graph(q, {"org": org_id})
         return list(d.get("channels") or [])
 
-    def check(self) -> dict:
-        orgs = self.organizations()
-        out = {"ok": False, "organizations": [{"id": o.get("id"), "name": o.get("name")} for o in orgs], "channels": []}
-        if not orgs:
+    def check(self, approved_org: str | None = None, approved_ids: dict | None = None, required: set[str] | None = None) -> dict:
+        required=set(required or EXPECTED_CHANNELS)
+        out={"ok":False,"live_eligible":False,"organizations":[],"channels":[]}
+        if not required<=set(EXPECTED_CHANNELS): return out
+        if self.live and (not approved_org or not isinstance(approved_ids,dict)
+             or not all(approved_ids.get(s) for s in required)
+             or len({str(approved_ids[s]) for s in required})!=len(required)):
             return out
-        # Prefer the organization that owns the expected channels; inspect all if needed.
+        orgs=self.organizations()
+        out["organizations"]=[{"id":o.get("id"),"name":o.get("name")} for o in orgs]
+        candidates=[]
         for org in orgs:
-            chs = self.channels(str(org["id"]))
-            matched = match_channels(chs)
+            if approved_org is not None and str(org.get("id"))!=str(approved_org):continue
+            chs=self.channels(str(org["id"]))
+            matched=match_channels(chs,approved_ids)
             for c in chs:
-                out["channels"].append({
-                    "id": c.get("id"), "name": c.get("name"), "displayName": c.get("displayName"), "service": c.get("service"),
-                    "type": c.get("type"), "descriptor": c.get("descriptor"), "scopes": c.get("scopes") or [],
-                    "allowedActions": c.get("allowedActions") or [], "isQueuePaused": c.get("isQueuePaused"),
-                    "isLocked": c.get("isLocked"), "products": c.get("products") or [], "externalLink": c.get("externalLink"),
-                })
-            if any(matched.values()):
-                out["organization_id"] = org.get("id")
-                out["matched"] = {k: ({"id": v.get("id"), "name": v.get("name"), "displayName": v.get("displayName"), "service": v.get("service"), "type": v.get("type"), "isLocked": v.get("isLocked"), "isQueuePaused": v.get("isQueuePaused"), "scopes": v.get("scopes") or [], "allowedActions": v.get("allowedActions") or []} if v else None) for k, v in matched.items()}
-                break
-        out["ok"] = all(out.get("matched", {}).get(k) for k in ("instagram", "facebook", "youtube"))
+                out["channels"].append({k:c.get(k) for k in ("id","name","displayName","service","type","isLocked","isQueuePaused","isDisconnected","allowedActions")})
+            if all(matched.get(k) for k in required):
+                candidates.append((org,matched))
+        if len(candidates)!=1:
+            out["reason"]="No unique approved organization and destinations"
+            return out
+        org,matched=candidates[0]
+        out["organization_id"]=org["id"]
+        out["matched"]=matched
+        out["ok"]=True
+        if self.live:
+            out["live_eligible"]=all(
+                matched[k].get("isLocked") is False and matched[k].get("isQueuePaused") is False
+                and matched[k].get("isDisconnected") is False
+                and "scheduleUpdates" in (matched[k].get("allowedActions") or [])
+                for k in required)
+            out["ok"]=out["live_eligible"]
         return out
 
     def _http_upload(self, path: Path, org_id: str) -> dict:
@@ -190,7 +205,8 @@ if __name__ == "__main__":
         sys.exit(2)
     try:
         summary = BufferClient().check()
-        print(json.dumps(summary, indent=2))
+        safe={"ok":summary.get("ok"),"live_eligible":False,"matched_services":[k for k,v in (summary.get("matched") or {}).items() if v],"organization_count":len(summary.get("organizations") or [])}
+        print(json.dumps(safe,indent=2))
         sys.exit(0 if summary.get("ok") else 1)
     except BufferError as exc:
         print(json.dumps({"ok": False, "error": str(exc)[:300]}))
