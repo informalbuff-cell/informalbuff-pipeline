@@ -1,0 +1,37 @@
+name: v2-source-summary-permission-smoke
+on:
+  push:
+    branches: [feat/informalbuff-2.0]
+    paths:
+      - .github/workflows/v2-source-summary-permission-smoke.yml
+      - cloud/v2/source_enrichment_summary.py
+permissions:
+  contents: read
+jobs:
+  sanitized-root-read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Root-owned 0600 partial checkpoint and allowlisted read
+        run: |
+          ROOT="$RUNNER_TEMP/source-summary-synthetic"
+          umask 077
+          mkdir -p "$ROOT"
+          PYTHON="$(command -v python)"
+          sudo unshare --net -- bash -c 'ip link set lo up; exec "$@"' _ "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/source_enrichment_summary.py" synthetic-write "$ROOT/root-summary.json"
+          test "$(stat -c '%a' "$ROOT/root-summary.json")" = 600
+          test "$(stat -c '%u' "$ROOT/root-summary.json")" = 0
+          test ! -r "$ROOT/root-summary.json"
+          sudo "$PYTHON" "$GITHUB_WORKSPACE/cloud/v2/source_enrichment_summary.py" print "$ROOT/root-summary.json" > "$ROOT/allowlisted.json"
+          python -c 'import json,sys,pathlib; p=pathlib.Path(sys.argv[1]); raw=p.read_text(); d=json.loads(raw); assert "DO_NOT_EXPOSE" not in raw and set(d)=={"passed","hold","phase","error_type","counts","elapsed_seconds"}; assert d["hold"]=="offline_deadline" and d["passed"] is False and d["counts"]=={"api_requests":1,"editorial_qualified":10,"atoms_independently_supported":7}; print(json.dumps({"root_0600_read_passed":True,"timeout_partial_counts_preserved":True,"allowlist_no_raw_passed":True}))' "$ROOT/allowlisted.json"
+      - name: Remove synthetic scratch
+        if: always()
+        run: |
+          sudo rm -rf "$RUNNER_TEMP/source-summary-synthetic"
+          test ! -e "$RUNNER_TEMP/source-summary-synthetic"

@@ -1,0 +1,96 @@
+"""Numeric-only, allowlisted source-proof checkpoints and safe root-owned summary read."""
+from __future__ import annotations
+import json,os,sys,tempfile,time
+from pathlib import Path
+
+MODEL="Qwen3-8B-Q4_K_M"
+MODEL_SHA="d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"
+COUNT_KEYS={
+    "api_requests","daily_quota_confirmed","fresh_feed_candidates","candidate_event_groups",
+    "detail_attempts","verified_source_pages","secondary_source_candidates","targeted_title_queries",
+    "primary_source_groups","source_fetch_failed","invalid_primary_story",
+    "editorial_batch_schema_repair","editorial_schema_rejected","editorial_rejected","editorial_qualified",
+    "identity_matched_secondary_sources","secondary_identity_rejected","atom_extraction_schema_rejected",
+    "atom_extraction_invalid","atom_numeric_rejected","duplicate_atoms_consolidated","atoms_extracted",
+    "atom_support_schema_rejected","citations_independently_supported","citation_support_rejected",
+    "atoms_independently_supported","atom_support_rejected","candidate_sparse_atoms",
+    "candidate_model_schema_rejected","fact_qualified_candidates","processed_candidate_count",
+    "potential_plan_attempts","potential_plan_unavailable","potential_sparse_candidates","qualified_enriched_candidates"
+}
+STRUCTURAL_CODES={"exact_ten_required","category_balance","publisher_balance","scene_balance","lead_quality",
+    "unverified_article","missing_rights_metadata","invalid_evidence","unverified_enrichment",
+    "stale_evidence_verification","primary_identity_mismatch","invalid_evidence_origin","missing_primary_evidence",
+    "invalid_fact_atom","invalid_atom_citation","atom_support_missing","atom_numeric_mismatch",
+    "duplicate_fact","sparse_story","sparse_lead","insufficient_aggregate_evidence"}
+HOLDS={"in_progress","collection_summary_unavailable","proof_summary_unavailable","feed_access_missing",
+    "invalid_api_path","request_budget_exhausted","quota_unconfirmed_or_insufficient","feed_access_uncertain",
+    "daily_quota_header_missing","daily_quota_insufficient","monthly_quota_insufficient","feed_schema_uncertain",
+    "feed_access_or_quota_denied","feed_http_uncertain","feed_listing_schema_uncertain","feed_detail_schema_uncertain",
+    "source_registry_insufficient_for_enrichment","no_feasible_verified_enriched_ten","no_feasible_potential_ten",
+    "cross_story_identity_rejected","bounded_source_proof_error","offline_deadline","offline_namespace_required"}
+PHASES={"quota_probe","feed_listing","primary_collection","secondary_collection","collection_complete",
+    "editorial_screen","atom_review","potential_plan","feasible_set","whole_identity","complete","hold"}
+NUMERIC_KEYS={"elapsed_seconds","selected_story_count","selected_publishers","selected_categories","selected_scenes",
+    "selected_supported_atoms","selected_supported_citations","selected_corroborated_atoms","selected_cited_source_pages",
+    "selected_enriched_stories","verified_atom_word_capacity","planned_original_words","min_story_target",
+    "max_story_target","actual_narration_words","qualified_candidate_count","qualified_enriched_candidates",
+    "candidate_category_count","candidate_scene_count","capacity_across_candidates_not_edition","model_peak_rss_kib"}
+BOOL_KEYS={"passed","offline","production_validated","quota_safe_stop"}
+ERROR_TYPES={"TimeoutError","ValueError","TypeError","KeyError","RuntimeError","OSError","SystemExit","QuotaHold","EditorialHold","HTTPError","URLError","JSONDecodeError"}
+def counts_only(value):
+    if not isinstance(value,dict):return {}
+    return {key:num for key,num in value.items() if isinstance(key,str) and (key in COUNT_KEYS or key.startswith("structural_hold_") and key[len("structural_hold_"):] in STRUCTURAL_CODES) and type(num) is int and 0<=num<=10000000}
+def sanitize(value):
+    if not isinstance(value,dict):return {"passed":False,"hold":"bounded_source_proof_error"}
+    out={}
+    for key in BOOL_KEYS:
+        if type(value.get(key)) is bool:out[key]=value[key]
+    for key in NUMERIC_KEYS:
+        val=value.get(key)
+        if type(val) in (int,float) and 0<=val<=100000000:out[key]=val
+    for key in ("counts","collection"):
+        if key in value:out[key]=counts_only(value[key])
+    if isinstance(value.get("phase"),str) and value["phase"] in PHASES:out["phase"]=value["phase"]
+    if (isinstance(value.get("hold"),str) and value["hold"] in HOLDS) or (value.get("hold") is None and "hold" in value):out["hold"]=value["hold"]
+    if isinstance(value.get("error_type"),str) and value["error_type"] in ERROR_TYPES:out["error_type"]=value["error_type"]
+    if value.get("model")==MODEL:out["model"]=MODEL
+    if value.get("model_sha256")==MODEL_SHA:out["model_sha256"]=MODEL_SHA
+    return out
+
+def atomic_write(path,value):
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".summary-",dir=path.parent)
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,"w") as f:
+            json.dump(sanitize(value),f,indent=2);f.write("\n");f.flush();os.fsync(f.fileno())
+        os.replace(tmp,path)
+        directory=os.open(path.parent,os.O_DIRECTORY)
+        try:os.fsync(directory)
+        finally:os.close(directory)
+    except BaseException:
+        try:os.unlink(tmp)
+        except FileNotFoundError:pass
+        raise
+
+def read_safe(path):
+    try:return sanitize(json.loads(Path(path).read_text()))
+    except (OSError,ValueError,TypeError):return {"passed":False,"phase":"hold","hold":"proof_summary_unavailable"}
+
+def synthetic_write(path):
+    # Synthetic-only fixture; disallowed source/model text or identifiers must disappear.
+    counts={"api_requests":1,"editorial_qualified":10,"atoms_independently_supported":7}
+    atomic_write(path,{"passed":False,"hold":"in_progress","phase":"atom_review","counts":counts,
+        "raw_source":"DO_NOT_EXPOSE_SYNTHETIC_SOURCE","atom_id":"DO_NOT_EXPOSE_SYNTHETIC_ID",
+        "model_reply":"DO_NOT_EXPOSE_SYNTHETIC_MODEL","model":MODEL})
+    try:raise TimeoutError("DO_NOT_EXPOSE_SYNTHETIC_ERROR")
+    except TimeoutError:
+        atomic_write(path,{"passed":False,"hold":"offline_deadline","phase":"hold","error_type":"TimeoutError",
+            "counts":counts,"elapsed_seconds":1.25,"raw_source":"DO_NOT_EXPOSE_SYNTHETIC_SOURCE",
+            "atom_id":"DO_NOT_EXPOSE_SYNTHETIC_ID"})
+
+if __name__=="__main__":
+    mode,path=sys.argv[1:3]
+    if mode=="print":print(json.dumps(read_safe(path),indent=2))
+    elif mode=="synthetic-write":synthetic_write(path)
+    else:raise SystemExit(2)

@@ -1,0 +1,23 @@
+import sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+import source_enrichment_summary as s
+
+def test_allowlist_rejects_raw_source_model_text_and_ids():
+    out=s.sanitize({"passed":False,"phase":"atom_review","hold":"in_progress","counts":{"api_requests":1,"raw_claim":"bad","atom123":99},"raw_source":"bad","model_reply":"bad","atom_ids":["bad"],"model":"unapproved"})
+    assert out=={"passed":False,"phase":"atom_review","hold":"in_progress","counts":{"api_requests":1}}
+
+def test_atomic_timeout_checkpoint_preserves_safe_partial_counts(tmp_path):
+    path=tmp_path/"summary.json"
+    s.atomic_write(path,{"passed":False,"hold":"in_progress","phase":"atom_review","counts":{"atoms_independently_supported":3}})
+    assert s.read_safe(path)["counts"]=={"atoms_independently_supported":3}
+    s.synthetic_write(path)
+    result=s.read_safe(path)
+    assert result["hold"]=="offline_deadline" and result["error_type"]=="TimeoutError"
+    assert result["counts"]["atoms_independently_supported"]==7
+    assert path.stat().st_mode&0o777==0o600
+    assert not list(tmp_path.glob(".summary-*")) and "DO_NOT_EXPOSE" not in path.read_text()
+
+def test_malformed_strings_cannot_be_exposed_or_break_sanitizer():
+    out=s.sanitize({"hold":{"raw":"bad"},"phase":["bad"],"error_type":{"bad":"raw"},"counts":{"structural_hold_duplicate_fact":1,"structural_hold_private_title":2}})
+    assert out=={"counts":{"structural_hold_duplicate_fact":1}}

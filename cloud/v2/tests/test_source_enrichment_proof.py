@@ -69,3 +69,29 @@ def test_duplicate_atom_consolidated_and_unsupported_citation_removed():
     assert len(result["fact_atoms"])==1 and result["fact_atoms"][0]["evidence_ids"]==["p"]
     assert not e.is_enriched(result) and counts["duplicate_atoms_consolidated"]==1
     assert counts["citation_support_rejected"]==1
+
+def candidate_groups():
+    groups=[]
+    for item in fixture():
+        rank=item["rank"]
+        primary=[{"id":f"p{rank}-{j}","excerpt":f"source{rank} detail{j} distinct reported factual evidence confirmed by local officials."} for j in range(1,6)]
+        secondary=[{"evidence":[{"id":f"s{rank}-1","excerpt":f"source{rank} independent supporting context confirmed separately by another publisher."}]}] if rank<=3 else []
+        g={"item":dict(item,evidence=primary),"importance":item["editorial_importance"],"secondary":secondary}
+        groups.append(g)
+    return groups
+
+def test_potential_planner_holds_if_real_identity_enrichment_fails():
+    groups=candidate_groups()
+    assert len(e.plan_potential(groups,{}))==10
+    actual=fixture(enriched=0)[0]
+    # A processed non-enriched result is never counted as a potential enrichment.
+    assert e.plan_potential(groups,{1:actual})==[]
+
+def test_potential_planner_replaces_sparse_candidate_without_quota_consumption():
+    groups=candidate_groups()
+    replacement=dict(groups[0],item=dict(groups[0]["item"],rank=11,publisher="P11"),importance=86)
+    groups.append(replacement)
+    planned=e.plan_potential(groups,{1:None})
+    assert len(planned)==10
+    assert 11 in {p["group"]["item"]["rank"] for p in planned}
+    assert 1 not in {p["group"]["item"]["rank"] for p in planned}
