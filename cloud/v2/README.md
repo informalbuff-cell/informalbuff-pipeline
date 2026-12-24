@@ -55,8 +55,8 @@ Everything new is **private/QA only** until the owner approves a release:
 **GitHub workflows**
 - `v2-ci.yml`: unit tests, compile check and dry-run publishing contract on
   every PR/push to `main`.
-- `v2-production-qa.yml`: manual dispatch (or branch QA request) that renders and
-  gates morning/evening QA with all publishing disabled and uploads a private 1-day artifact.
+- `v2-production-qa.yml`: manual dispatch (morning/evening) that renders and
+  gates QA with all publishing disabled and uploads a private 1-day artifact.
 - `v2-buffer-check.yml`: workflow_dispatch, read-only Buffer account/channel check.
 
 See `PRODUCTION.md` for the full operating/rollout guide, rights policy, QA
