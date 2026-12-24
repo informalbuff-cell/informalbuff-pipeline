@@ -1,0 +1,83 @@
+"""Synthetic deterministic copy-risk slots and targeted repair contracts."""
+import json
+from datetime import datetime,timezone
+from pathlib import Path
+import sys
+import pytest
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import autonomous_ephemeral as a
+import quality_model as q
+
+def test_story():
+    evidence=[];atoms=[]
+    for i in range(4):
+        k=f"atom{i}";e=f"e{i}";topic=chr(65+i)
+        evidence.append({"id":e,"source_verified":True,"same_event_verified":True,
+            "excerpt":f"The synthetic record confirms public matter topic{topic} for local residents. The deliberately copied source sentence contains precisely these distinctive words for review."})
+        atoms.append({"id":k,"claim":f"Agency confirmed distinct topic{topic} public matter","evidence_ids":[e],"support_verified":True})
+    return {"rank":1,"fact_atoms":atoms,"evidence":evidence}
+
+def test_targeted_copy_repair_preserves_already_passing_group():
+    story=test_story();calls=[];stats={}
+    copied="The deliberately copied source sentence contains precisely these distinctive words for review."
+    def fresh(group,n):return " ".join(f"originalgroup{group}word{x}" for x in range(n))+"."
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            data=json.loads(payload[0]["text"])
+            if "sentences" in schema["required"]:
+                ids=[g["group"] for g in data];calls.append(ids)
+                if ids==[1,2]:
+                    return {"sentences":[{"group":1,"sentence":fresh(1,data[0]["target_words"])},{"group":2,"sentence":copied}]}
+                assert ids==[2]
+                assert data[0]["previous_failed_sentence"]==copied and data[0]["avoid_sequences"]
+                assert all("fragments" in x for x in data[0]["facts"])
+                return {"sentences":[{"group":2,"sentence":fresh(2,data[0]["target_words"])}]}
+            if "slots" in schema["required"]:
+                return {"slots":[{"atom_id":x["atom_id"],"fragments":["Distinct semantic actor "+x["atom_id"],"Separate verified action"]} for x in data]}
+            if "results" in schema["required"]:
+                return {"results":[{"atom_id":x["atom_id"],"equivalent":True,"source_supported":True,"attribution_preserved":True} for x in data]}
+            return {"supported":True,"all_atoms_used":True,"attribution_preserved":True,"no_filler":True}
+    result=a.one_story(Model(),story,{"target_words":40,"min_words":38,"max_words":44},datetime.now(timezone.utc),stats)
+    assert calls==[[1,2],[2]]
+    assert result["text"].startswith(fresh(1,20))
+    assert len(result["text"].split())==40 and len(result["atom_ids"])==4
+    assert stats["narration_copy_repairs"]==1 and stats["narration_slot_groups"]==1
+    assert not q._word_ngrams(result["text"],8)&q._word_ngrams(" ".join(e["excerpt"] for e in story["evidence"]),8)
+
+def test_slots_refuse_unverified_atom_before_model():
+    story=test_story();atoms={x["id"]:x for x in story["fact_atoms"]};evidence={x["id"]:x for x in story["evidence"]}
+    atoms["atom0"]["support_verified"]=False
+    class NoModel:
+        def complete(self,*args,**kwargs):pytest.fail("unverified atom entered paraphraser")
+    with pytest.raises(a.NarrationHold,match="slot_unverified_atom"):a.source_safe_slots(NoModel(),["atom0"],atoms,evidence,"",stats={})
+
+def test_slot_semantic_equivalence_is_not_inferred_from_shape():
+    story=test_story();atoms={x["id"]:x for x in story["fact_atoms"]};evidence={x["id"]:x for x in story["evidence"]}
+    calls=[]
+    class Model:
+        def complete(self,system,payload,max_tokens,schema):
+            calls.append(schema["required"])
+            if "slots" in schema["required"]:return {"slots":[{"atom_id":"atom0","fragments":["Original compact subject","Different unsupported action"]}]}
+            return {"results":[{"atom_id":"atom0","equivalent":False,"source_supported":False,"attribution_preserved":True}]}
+    with pytest.raises(a.NarrationHold,match="slot_equivalence"):a.source_safe_slots(Model(),["atom0"],atoms,evidence,"",stats={})
+    assert calls==[["slots"],["results"],["slots"],["results"]]
+
+def test_exact_numeric_omission_rejected_not_only_hallucination():
+    story=test_story();atoms={x["id"]:x for x in story["fact_atoms"]};evidence={x["id"]:x for x in story["evidence"]}
+    atoms["atom0"]["claim"]="The agency allocated 4 million credits"
+    evidence["e0"]["excerpt"]="The agency allocated 4 million credits for the temporary program."
+    group={"atom_ids":["atom0"],"min_words":6,"max_words":16}
+    reason,_=a.check_sentence("The agency approved funding for the temporary program.",group,atoms,evidence,evidence["e0"]["excerpt"],[])
+    assert reason=="sentence_numeric"
+
+def test_cross_story_boundary_source_copy_held():
+    stories=[{"evidence":[{"excerpt":"alpha beta gamma delta epsilon zeta eta theta"}]},{"evidence":[{"excerpt":"Different factual content appears in the separate synthetic report."}]}]
+    outputs=[{"rank":1,"text":"alpha beta gamma delta."},{"rank":2,"text":"epsilon zeta eta theta."}]
+    with pytest.raises(a.NarrationHold,match="edition_source_copy"):a.edition_copy_check(stories,outputs)
+
+def test_per_group_bounds_preserve_whole_depth_budget():
+    groups=a.sentence_plan(test_story()["fact_atoms"],48)
+    bounds=a.group_bounds(groups,{"target_words":48,"min_words":45,"max_words":52})
+    assert sum(x["min_words"] for x in bounds)==45
+    assert sum(x["max_words"] for x in bounds)==52
+    assert all(x["min_words"]<=x["target_words"]<=x["max_words"]<=16*len(x["atom_ids"]) for x in bounds)
