@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from io import BytesIO
+from PIL import Image
 import json
 import os
 import re
@@ -55,8 +57,8 @@ class LocalModel:
                 raise RuntimeError("Qwen checksum mismatch")
         args = [str(self.binary), "-m", str(self.directory / next(iter(MODEL_FILES))),
                 "--host", "127.0.0.1", "--port", str(self.port), "--alias", MODEL,
-                "--ctx-size", "8192" if self.vision else "2048",
-                "--threads", "4" if self.vision else "6", "--n-gpu-layers", "0", "--jinja"]
+                "--ctx-size", "4096" if self.vision else "2048",
+                "--threads", str(min(os.cpu_count() or 4, 6)), "--n-gpu-layers", "0", "--jinja"]
         if self.vision:
             args += ["--mmproj", str(self.directory / "mmproj-F16.gguf")]
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -91,7 +93,7 @@ class LocalModel:
               data=json.dumps(body).encode(), headers={"Content-Type":"application/json"})
         remaining = self.deadline-time.monotonic()
         if remaining<1: raise TimeoutError("quality stage exceeded deadline")
-        with self.opener.open(req, timeout=min(100,remaining)) as res:
+        with self.opener.open(req, timeout=min(125 if self.vision else 100,remaining)) as res:
             raw = json.loads(res.read(2_000_000))
         return json.loads(raw["choices"][0]["message"]["content"])
 
@@ -197,7 +199,12 @@ def apply_editorial_order(brief: dict, verdict: dict) -> dict:
     return brief
 
 def image_payload(path: Path) -> dict:
-    data = base64.b64encode(path.read_bytes()).decode("ascii")
+    # Bound image encoder workload without changing the actual rendered frame or QA report.
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        im.thumbnail((640,640), Image.Resampling.LANCZOS)
+        buf=BytesIO(); im.save(buf,format="JPEG",quality=86)
+    data = base64.b64encode(buf.getvalue()).decode("ascii")
     return {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,"+data}}
 
 def sample_frames(video: Path, cover: Path, timestamps: list[float], sample_dir: Path) -> list[tuple[int,Path]]:
@@ -212,21 +219,21 @@ def sample_frames(video: Path, cover: Path, timestamps: list[float], sample_dir:
     return frames
 
 def vision_schema(allowed: set[str]) -> dict:
-    return {"type":"object","additionalProperties":False,"required":["score","issues"],
+    return {"type":"object","additionalProperties":False,"required":["score","issue","blocking"],
         "properties":{"score":{"type":"integer","minimum":0,"maximum":100},
-        "issues":{"type":"array","maxItems":3,"items":{"type":"object","additionalProperties":False,
-            "required":["code","severity"],"properties":{"code":{"type":"string","enum":sorted(allowed)},
-            "severity":{"type":"string","enum":["warning","blocking"]}}}}}}
+        "issue":{"type":"string","enum":["none"]+sorted(allowed)},
+        "blocking":{"type":"boolean"}}}
 
 def validate_frame_review(raw: dict, allowed: set[str], rank: int) -> dict:
-    # The frame rank comes from trusted pipeline metadata, not from model text.
-    if not isinstance(raw,dict) or set(raw)!={"score","issues"} or not isinstance(raw["issues"],list) or len(raw["issues"])>3:
-        raise ValueError("invalid visual object")
-    normalized=[]
-    for item in raw["issues"]:
-        if not isinstance(item,dict) or set(item)!={"code","severity"}:
-            raise ValueError("invalid visual issue")
-        normalized.append(dict(item,scene_rank=rank))
+    # Frame rank comes from trusted pipeline metadata, not model output.
+    if not isinstance(raw,dict) or set(raw)!={"score","issue","blocking"} or type(raw["blocking"]) is not bool:
+        raise ValueError("invalid compact visual object")
+    code=raw["issue"]
+    if code!="none" and code not in allowed:
+        raise ValueError("unknown visual issue")
+    if code=="none" and raw["blocking"]:
+        raise ValueError("contradictory visual issue")
+    normalized=[] if code=="none" else [{"code":code,"severity":"blocking" if raw["blocking"] else "warning","scene_rank":rank}]
     return validate_review({"score":raw["score"],"issues":normalized},allowed,{rank})
 
 def vision_review(model, frames: list[tuple[int,Path]], brief: dict, reference: Path|None = None) -> dict:
@@ -234,11 +241,10 @@ def vision_review(model, frames: list[tuple[int,Path]], brief: dict, reference: 
     allowed = VISUAL_CODES | {"fact_mismatch"}
     schema=vision_schema(allowed)
     by_rank = {i["rank"]:i for i in brief["items"]}
-    system = ("News design QA. Evaluate visible evidence, don't infer hidden facts from images. "
-              "Check text overlaps/clipping, meaningful scene (not random map/chart), headline and photo relevance, "
-              "clean hierarchy and readable labels. Distinguish illustration from actual event. "
-              'Return JSON only: {"score": integer 0..100, "issues": [{"code": enum, "severity":"warning" or "blocking"}]}. '
-              "Up to three issues. Code must be one of "+", ".join(sorted(allowed))+". Use an empty issues array if no visible problem.")
+    system = ("Visual news QA. Check visible text clipping/overlap, readable hierarchy, source/scene relevance, "
+              "misleading imagery, and factual mismatch. Return only the worst visible issue, if any. "
+              'JSON only: {"score":0..100,"issue":"none" or enum,"blocking":true or false}. '
+              "Issue enum: "+", ".join(sorted(allowed))+". Blocking if any serious flaw; none only if no problem.")
     repairs=0
     for rank,frame in frames:
         info = by_rank.get(rank,{})
@@ -246,14 +252,14 @@ def vision_review(model, frames: list[tuple[int,Path]], brief: dict, reference: 
         if rank==0 and reference and reference.is_file():
             payload.append(image_payload(reference))
         payload.append(image_payload(frame))
-        raw=model.complete(system,payload,max_tokens=128,schema=schema)
+        raw=model.complete(system,payload,max_tokens=64,schema=schema)
         try:
             checked=validate_frame_review(raw,allowed,rank)
         except ValueError:
             # One repair per stage total, not an unbounded loop. Never accept unknown labels.
             if repairs>=1: raise
             repairs+=1
-            raw=model.complete(system+" Prior answer had invalid schema. Return precisely the two allowed fields, matching enums; do not output scene rank.",payload,max_tokens=128,schema=schema)
+            raw=model.complete(system+" Prior answer invalid. Return exactly score integer, issue enum, blocking boolean.",payload,max_tokens=128,schema=schema)
             checked=validate_frame_review(raw,allowed,rank)
         scores.append(checked["score"])
         issues.extend(checked["issues"])

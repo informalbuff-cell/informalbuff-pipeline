@@ -1,28 +1,53 @@
-"""Real, silent and synthetic model smoke test; no feeds, posts, or audio."""
+"""Real, silent synthetic model smoke. No feeds, posts, or audio."""
 from pathlib import Path
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from tempfile import TemporaryDirectory
 import json, os, time
 import quality_model as q
 
 def main():
     start=time.monotonic()
-    brief={"hook":"Synthetic weather and civic briefing.","items":[
-      {"rank":1,"head":"City issues a flood warning","spoken":"City issues a flood warning.","publisher":"Synthetic","category":"WEATHER","verification":{"verified":True},"visual_scene":"map_weather"},
-      {"rank":2,"head":"Library announces extended hours","spoken":"Library announces extended hours.","publisher":"Synthetic","category":"LOCAL","verification":{"verified":True},"visual_scene":"generic"}]}
+    hard={"rank":1,"head":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","spoken":"Emergency agency issues urgent city flood warning: forecast winds up to 100 km/h","publisher":"Synthetic source","category":"WEATHER","verification":{"verified":True},"visual_scene":"map_weather"}
+    low={"rank":2,"head":"Library announces extended routine opening hours","spoken":"Library announces extended routine opening hours","publisher":"Synthetic source","category":"LOCAL","verification":{"verified":True},"visual_scene":"generic"}
+    def brief(item):
+        return {"hook":item["head"],"items":[item]}
     with TemporaryDirectory() as td:
         path=Path(td)/"synthetic.jpg"
+        bad=Path(td)/"synthetic-overlap.jpg"
         im=Image.new("RGB",(720,1280),"#101b29")
-        d=ImageDraw.Draw(im);d.rectangle((42,42,678,1238),outline="#7da4bc",width=3)
-        d.text((65,90),"SYNTHETIC WEATHER BRIEF",fill="#ffffff")
-        d.text((65,170),"CITY ISSUES A FLOOD WARNING",fill="#ffffff")
-        d.line((65,620,650,620),fill="#6ac7e3",width=3)
-        d.polygon([(100,730),(220,590),(340,730)],fill="#347f99")
+        d=ImageDraw.Draw(im)
+        fonts=Path(__file__).resolve().parent/"fonts"/"artifacts"
+        bold=lambda n:ImageFont.truetype(str(fonts/"barlow-condensed/BarlowCondensed_700Bold.ttf"),n)
+        body=lambda n:ImageFont.truetype(str(fonts/"inter/Inter_400Regular.ttf"),n)
+        d.text((42,40),"SYNTHETIC WEATHER BRIEF",font=body(24),fill="#9bd8d8")
+        d.line((42,82,678,82),fill="#69939e",width=2)
+        d.text((42,125),"URGENT CITY",font=bold(74),fill="#ffffff")
+        d.text((42,212),"FLOOD WARNING",font=bold(74),fill="#ffffff")
+        d.rounded_rectangle((42,355,678,780),radius=20,fill="#1b3a4c",outline="#6799a8",width=2)
+        d.text((76,390),"FORECAST",font=body(28),fill="#9bd8d8")
+        d.text((76,465),"100 km/h",font=bold(112),fill="#ffce68")
+        d.text((76,610),"Maximum forecast winds",font=body(29),fill="#ffffff")
+        d.text((76,670),"Illustrative source card",font=body(24),fill="#9bd8d8")
+        d.text((42,846),"Emergency agency issues urgent",font=body(31),fill="#ffffff")
+        d.text((42,892),"city flood warning.",font=body(31),fill="#ffffff")
+        d.text((42,1120),"SYNTHETIC SOURCE  •  NO EVENT FOOTAGE",font=body(22),fill="#9bd8d8")
         im.save(path)
-        with q.LocalModel(Path(os.environ["INFORMALBUFF_LLAMA_SERVER"]),Path(os.environ["INFORMALBUFF_QWEN_DIR"])) as model:
-            e=q.editorial_review_compact(model,brief)
-            print(json.dumps({"editorial_valid":True,"editorial_score":e["score"],"editorial_passed":e["passed"]}),flush=True)
-            v=q.vision_review(model,[(1,path)],brief)
-        # Genuine model outputs; do not confuse smoke response with production quality.
-        print(json.dumps({"model":q.MODEL,"editorial_valid":True,"visual_valid":True,"editorial_score":e["score"],"visual_score":v["score"],"visual_passed":v["passed"],"visual_issues":v["issues"],"schema_repairs":v["schema_repairs"],"elapsed_seconds":round(time.monotonic()-start,3),"production_validated":False}))
-if __name__=="__main__": main()
+        # Known bad output: overlapping headline text.
+        d.text((45,145),"CLIPPED / OVERLAP",font=bold(90),fill="#ffdd00")
+        d.text((72,177),"TEXT COLLISION",font=bold(90),fill="#ffffff")
+        im.save(bad)
+        binary=Path(os.environ["INFORMALBUFF_LLAMA_SERVER"])
+        directory=Path(os.environ["INFORMALBUFF_QWEN_DIR"])
+        with q.LocalModel(binary,directory,vision=False) as model:
+            positive=q.editorial_review_compact(model,brief(hard))
+            negative=q.editorial_review_compact(model,brief(low))
+        print(json.dumps({"editorial_positive_score":positive["score"],"editorial_positive_passed":positive["passed"],"editorial_low_value_score":negative["score"],"editorial_low_value_passed":negative["passed"]}),flush=True)
+        with q.LocalModel(binary,directory,vision=True) as model:
+            v=q.vision_review(model,[(1,path)],brief(hard))
+            print(json.dumps({"visual_valid":True,"visual_score":v["score"],"visual_passed":v["passed"],"visual_issues":v["issues"],"schema_repairs":v["schema_repairs"]}),flush=True)
+            neg=q.vision_review(model,[(1,bad)],brief(hard))
+            print(json.dumps({"negative_visual_score":neg["score"],"negative_visual_passed":neg["passed"],"negative_issues":neg["issues"]}),flush=True)
+        passed=bool(positive["passed"] and positive["score"]>negative["score"] and not negative["passed"] and v["passed"] and not neg["passed"] and v["score"]>neg["score"])
+        print(json.dumps({"model":q.MODEL,"fixture_validation_passed":passed,"elapsed_seconds":round(time.monotonic()-start,3),"production_validated":False}),flush=True)
+        if not passed:raise RuntimeError("fixture quality discrimination failed")
+if __name__=="__main__":main()

@@ -38,8 +38,8 @@ def test_malformed_model_response_rejected():
         q.validate_review({"score":99,"issues":[{"code":"raw_story_text","severity":"warning","scene_rank":1}]},q.EDITOR_CODES,{1})
 
 def test_visual_gate_real_image_payload(tmp_path):
-    p=tmp_path/"frame.jpg";p.write_bytes(b"sample-frame-data")
-    model=FakeModel({"score":91,"issues":[{"code":"text_overlap","severity":"blocking"}]})
+    p=tmp_path/"frame.jpg";from PIL import Image;Image.new("RGB",(100,100),"white").save(p)
+    model=FakeModel({"score":91,"issue":"text_overlap","blocking":True})
     result=q.vision_review(model,[(1,p)],brief())
     assert not result["passed"]
 
@@ -82,18 +82,18 @@ def test_compact_per_story_ranking_and_hard_rejection():
     with pytest.raises(ValueError): q.editorial_review_compact(Compact([{"supported":"true","importance":90}]),doc)
 
 def test_vision_schema_binds_rank_and_one_repair(tmp_path):
-    p=tmp_path/"frame.jpg";p.write_bytes(b"synthetic")
+    p=tmp_path/"frame.jpg";from PIL import Image;Image.new("RGB",(100,100),"white").save(p)
     class Repairs:
         def __init__(self): self.calls=0
         def complete(self,system,payload,**kwargs):
             self.calls+=1
             assert kwargs["schema"]["additionalProperties"] is False
-            if self.calls==1: return {"score":90,"issues":[{"code":"unknown", "severity":"warning"}]}
-            return {"score":88,"issues":[{"code":"text_overlap","severity":"blocking"}]}
+            if self.calls==1: return {"score":90,"issue":"unknown","blocking":False}
+            return {"score":88,"issue":"text_overlap","blocking":True}
     m=Repairs()
     result=q.vision_review(m,[(1,p)],brief())
     assert m.calls==2 and result["schema_repairs"]==1 and not result["passed"]
     assert result["issues"][0]["scene_rank"]==1
     class Invalid:
-        def complete(self,*args,**kwargs): return {"score":90,"issues":[{"code":"unknown","severity":"warning"}]}
+        def complete(self,*args,**kwargs): return {"score":90,"issue":"unknown","blocking":False}
     with pytest.raises(ValueError):q.vision_review(Invalid(),[(1,p)],brief())
