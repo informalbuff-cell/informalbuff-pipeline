@@ -1,0 +1,51 @@
+# DESIGN ONLY. Keep outside .github/workflows until explicit owner activation.
+name: growth-encrypted-private-report
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_private_recipient:
+        type: boolean
+        required: true
+        default: false
+      report_kind:
+        type: choice
+        options: [daily, weekly]
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: growth-encrypted-private-report
+  cancel-in-progress: false
+jobs:
+  encrypted:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_private_recipient && vars.GROWTH_ENCRYPTED_REPORT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Install cryptography from an owner-reviewed, pinned dependency lock BEFORE activation.
+      # Never use a mutable or unreviewed dependency on a secrets-bearing runner.
+      - name: Check crypto dependency and test with ephemeral keys
+        run: |
+          python3 -c "import cryptography"
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s growth_analytics -p 'test_report_envelope.py' -v
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s growth_analytics -p 'test_encrypted_report_runner.py' -v
+      - name: Generate encrypted private report
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          GROWTH_ENCRYPTED_REPORT_ENABLED: ${{ vars.GROWTH_ENCRYPTED_REPORT_ENABLED }}
+          GROWTH_RECIPIENT_PUBLIC_KEY: ${{ vars.GROWTH_RECIPIENT_PUBLIC_KEY }}
+          GROWTH_RECIPIENT_SHA256: ${{ vars.GROWTH_RECIPIENT_SHA256 }}
+          GROWTH_REPORT_KIND: ${{ inputs.report_kind }}
+        run: |
+          set +x
+          PYTHONDONTWRITEBYTECODE=1 python3 growth_analytics/encrypted_report_runner.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: growth-encrypted-${{ github.run_id }}
+          path: growth-private-encrypted-out/report.ibg
+          retention-days: 1
+          if-no-files-found: error
+# No schedule here. No plaintext export, public post, or production dependency.
