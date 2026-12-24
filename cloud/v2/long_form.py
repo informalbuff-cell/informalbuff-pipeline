@@ -23,6 +23,7 @@ def build_long_brief(brief: dict, out_path: Path) -> dict:
                                                   "visual_scene", "map_countries", "facts", "media", "visual_type",
                                                   "visual_license", "visual_attribution", "verification")})
             seg["segment_sources"] = item.get("context_sentences") or []
+            seg["context_sentences"] = seg["segment_sources"]
         segments.append(seg)
         for t in texts:
             lines.append({"text": t, "segment": idx})

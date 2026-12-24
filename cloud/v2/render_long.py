@@ -111,22 +111,27 @@ def draw_wide_map(im, d, seg, p, accent, box=None):
     text(d, x0 + 14, y1 - 24, "MAP: NATURAL EARTH (PUBLIC DOMAIN)", 17, "mono", MUTED, 520)
 
 
-def wide_illustration(im, d, seg, p, accent):
-    scene = seg.get("visual_scene") or "generic"
-    x0, y0, x1, y1 = 680, 110, 1235, 610
-    d.rectangle((x0, y0, x1, y1), fill=(5, 22, 32))
-    # story-specific abstract editorial graphic, no fake data
-    label = r.SCENE_LABEL.get(scene, "LIVE NEWS")
-    text(d, x0 + 26, y0 + 24, label.upper(), 52, "display", accent, 500, minsize=30)
-    for k in range(7):
-        y = y0 + 150 + k * 42
-        d.line((x0 + 30, y, x1 - 30 - (k % 3) * 40, y), fill=r.mix((20, 55, 70), accent, 0.12 + 0.04 * k), width=3)
-    cy = (y0 + y1) // 2
-    for k in range(3):
-        rr = 70 + k * 42 + int(8 * math.sin(p * 3 + k))
-        d.ellipse((930 - rr, cy - rr * .62, 930 + rr, cy + rr * .62), outline=r.mix(accent, (20, 70, 80), 0.35), width=3)
-    d.ellipse((900, cy - 30, 960, cy + 30), fill=accent)
-    text(d, x0 + 26, y1 - 30, "ORIGINAL ILLUSTRATION  •  NO EVENT FOOTAGE", 18, "mono", MUTED, 520)
+def wide_illustration(im, d, seg, p, accent, box=(710,110,1235,610)):
+    """Reuse real story-specific code scenes, or a verified-source dossier; no generic rings/charts."""
+    scene=seg.get("visual_scene") or "generic"
+    x0,y0,x1,y1=box
+    d.rounded_rectangle(box,14,fill=(5,22,32),outline=(62,105,118),width=2)
+    if scene=="generic":
+        text(d,x0+22,y0+20,"SOURCE DOSSIER",20,"mono",accent,x1-x0-44)
+        text(d,x0+22,y0+60,str(seg.get("publisher") or "Verified source"),30,"bold",WHITE,x1-x0-44,minsize=19)
+        d.line((x0+22,y0+105,x1-22,y0+105),fill=(65,105,120),width=2)
+        ctx=next((str(c.get("text")) for c in seg.get("context_sentences",[]) if c.get("verified") and c.get("text")),str(seg.get("head") or ""))
+        block(d,x0+22,y0+128,ctx,"body",24,MUTED,x1-x0-44,max_lines=max(2,min(5,(y1-y0-174)//30)),line_gap=1.12,minsize=19)
+        text(d,x0+22,y1-36,"VERIFIED CONTEXT  •  NO EVENT FOOTAGE",18,"mono",accent,x1-x0-44)
+        return
+    # Use the corresponding original short-form scene instead of a repeated abstract motif.
+    portrait=r.make_bg(accent, seg.get("rank") or 1)
+    pd=ImageDraw.Draw(portrait)
+    r.draw_scene(portrait,pd,seg,p,accent,seg.get("rank") or 1)
+    strip=portrait.crop((0,r.ART_TOP,r.W,r.ART_BOTTOM))
+    strip=ImageOps.contain(strip,(x1-x0-24,y1-y0-56),Image.Resampling.LANCZOS)
+    im.paste(strip,(x0+(x1-x0-strip.width)//2,y0+10+(y1-y0-56-strip.height)//2))
+    text(d,x0+20,y1-36,"ORIGINAL SCENE  •  NOT EVENT FOOTAGE",18,"mono",MUTED,x1-x0-40)
 
 
 def segment_context(seg):
@@ -199,7 +204,7 @@ def cover(long_brief):
         if seg.get("map_countries"):
             draw_wide_map(im, d0, seg, .45, accent, box=(680, 310, 1235, 560))
         else:
-            wide_illustration(im, d0, seg, .45, accent)
+            wide_illustration(im, d0, seg, .45, accent,box=(685,310,1235,555))
     d = ImageDraw.Draw(im)
     d.rectangle((0, 0, 1280, 300), fill=(4, 14, 23))
     d.rectangle((0, 560, 1280, 720), fill=(4, 14, 23))
@@ -207,6 +212,9 @@ def cover(long_brief):
     text(d, 1232, 48, long_brief.get("date_label", ""), 22, "mono", MUTED, 280, "ra")
     text(d, 48, 104, "EVENING DOCUMENTARY BRIEFING", 24, "mono", TEAL, 900)
     text(d, 46, 152, "THE DAY IN 10 STORIES", 84, "display", WHITE, 1180, minsize=56)
+    d.rounded_rectangle((40,312,655,548),14,fill=(4,14,23),outline=(65,103,115),width=2)
+    text(d,62,332,"TODAY’S LEAD STORY",22,"mono",TEAL,570)
+    block(d,62,378,seg.get("head") or long_brief.get("hook",""),"display",45,WHITE,565,max_lines=3,line_gap=1.02,minsize=32)
     text(d, 48, 590, "CONTEXT  •  VERIFIED SOURCES  •  RIGHTS LEDGER", 24, "mono", TEAL, 1100)
     text(d, 48, 650, "PRIVATE QA  •  PUBLISHING DISABLED", 24, "bold", GOLD, 800)
     im.resize((1920, 1080), Image.Resampling.LANCZOS).save(P / "long-cover.jpg", quality=95)

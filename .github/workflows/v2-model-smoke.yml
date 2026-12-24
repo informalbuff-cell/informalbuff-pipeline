@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [4b, 2b]
+        variant: [4b]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

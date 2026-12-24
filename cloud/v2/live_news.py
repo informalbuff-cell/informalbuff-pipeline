@@ -453,7 +453,7 @@ def _hook_phrase(title: str) -> str:
     return _spoken_title(s)
 
 
-def ensure_spoken_depth(items: list[dict], target_words: int = 112, max_words: int = 128) -> int:
+def ensure_spoken_depth(items: list[dict], target_words: int = 98, max_words: int = 108) -> int:
     """Add one short literal body sentence to short-spoken stories up to target.
 
     Short headlines otherwise make the 60 s format under-run; only complete
@@ -483,6 +483,20 @@ def ensure_spoken_depth(items: list[dict], target_words: int = 112, max_words: i
         touched.add(id(item))
     return total
 
+
+def adjust_short_script_for_duration(brief: dict, total: float) -> bool:
+    """One bounded source-only script adjustment before picture; never speed up speech."""
+    items=brief["items"]
+    before=[str(i.get("spoken") or "") for i in items]
+    if total>72.0:
+        # Remove optional body sentences, preserving existing complete headline narration.
+        for item in items:
+            item["spoken"]=narration_line(item["head"],"",item.get("publisher",""))
+    elif total<50.0:
+        ensure_spoken_depth(items,target_words=110,max_words=120)
+    else:
+        return False
+    return before!=[str(i.get("spoken") or "") for i in items]
 
 def build_live_brief(out_path: Path) -> dict:
     stories = select_live_stories()
@@ -543,7 +557,7 @@ def build_live_brief(out_path: Path) -> dict:
             "visuals": "original code-generated story scenes, Natural Earth public-domain maps where applicable; publisher media ignored",
         },
         "hook": hook,
-        "outro": "That's your live briefing. Full sources are listed with this briefing. Stay curious.",
+        "outro": "That's your briefing. Sources are linked.",
         "items": items,
     }
     out_path.write_text(json.dumps(brief, indent=2, ensure_ascii=False) + "\n")

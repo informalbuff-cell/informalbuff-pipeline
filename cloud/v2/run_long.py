@@ -67,6 +67,10 @@ def main() -> int:
         shutil.copy2(live / "rights-ledger.json", out / "rights-ledger.json")
     long_brief = long_form.build_long_brief(live_brief, work / "long-brief.json")
     print("[long] segments", len(long_brief["segments"]), "lines", len(long_brief["lines"]), "words", long_brief["word_count"], flush=True)
+    def qa_brief_for_long():
+        spoken={seg["rank"]:" ".join(seg.get("texts",[])) for seg in long_brief["segments"] if seg["kind"]=="story"}
+        return dict(live_brief,qa_cover_title="THE DAY IN 10 STORIES",items=[dict(item,spoken=spoken[item["rank"]]) for item in live_brief["items"]])
+    editorial=quality.review_with_model("editorial",qa_brief_for_long(),enabled=args.quality_model)
 
     model_dir = Path(os.environ.get("KOKORO_MODEL_DIR", "/workspace/shared/adam-voice-models"))
     for name, expected in MODEL_SHA.items():
@@ -88,6 +92,29 @@ def main() -> int:
     timings["audio_s"] = round(run([sys.executable, "audio_long.py"], work, env, "long Kokoro narration + approved existing soundtrack"), 2)
     timings["picture_s"] = round(run([sys.executable, "render_long.py"], work, env, "16:9 long-form picture"), 2)
     picture = work / "Long-Picture.mp4"
+    visual={"enabled":False,"passed":False,"score":None,"issues":[],"elapsed_seconds":0}
+    visual_attempts=1
+    if args.quality_model:
+        local_timing=json.loads((work / "long-timing.json").read_text())
+        stamps=[(float(a)+float(b))*.5 for a,b in zip(local_timing["segment_starts"][1:11],local_timing["segment_ends"][1:11])]
+        frames=quality.sample_frames(picture,work / "long-cover.jpg",stamps,work/"model-qa-frames")
+        visual=quality.review_with_model("visual",frames,qa_brief_for_long(),None,enabled=True)
+        if quality.apply_irrelevant_media_fallback(live_brief,visual):
+            visual_attempts+=1
+            by_rank={item["rank"]:item for item in live_brief["items"]}
+            for seg in long_brief["segments"]:
+                if seg["kind"]!="story":continue
+                item=by_rank[seg["rank"]]
+                for key in ("visual_scene","map_countries","media","visual_type","visual_license","visual_attribution","context_sentences"):
+                    seg[key]=item.get(key)
+            (work/"live-brief.json").write_text(json.dumps(live_brief,ensure_ascii=False,indent=2)+"\n")
+            (work/"long-brief.json").write_text(json.dumps(long_brief,ensure_ascii=False,indent=2)+"\n")
+            (out/"rights-ledger.json").write_text(json.dumps(live_rights.build_live_rights_ledger(live_brief),ensure_ascii=False,indent=2)+"\n")
+            timings["picture_s"]+=round(run([sys.executable,"render_long.py"],work,env,"bounded long picture fallback"),2)
+            frames=quality.sample_frames(picture,work/"long-cover.jpg",stamps,work/"model-qa-frames")
+            retry=quality.review_with_model("visual",frames,qa_brief_for_long(),None,enabled=True)
+            retry["elapsed_seconds"]+=visual.get("elapsed_seconds",0)
+            visual=retry
     mix = work / "long-mix.wav"
     if not picture.exists() or not mix.exists():
         raise SystemExit("long renderer output missing")
@@ -160,14 +187,7 @@ def main() -> int:
     qa["passed"] = all(qa["gates"].values()) and qa["sources_verified"] == 10 and qa["stories"] == 10
     qa["technical_passed"] = qa["passed"]
     qa["media_sha256"] = sha256(final)
-    editorial = quality.review_with_model("editorial", live_brief, enabled=args.quality_model)
-    visual = {"enabled":False,"passed":False,"score":None,"issues":[],"elapsed_seconds":0}
-    if args.quality_model:
-        # Match each representative frame to its actual story segment.
-        stamps = [(float(a)+float(b))*0.5 for a,b in zip(timing["segment_starts"][1:11],timing["segment_ends"][1:11])]
-        frames = quality.sample_frames(final, out / "InformalBuff-Longform-v2-cover.jpg", stamps, work / "model-qa-frames")
-        visual = quality.review_with_model("visual", frames, live_brief, None, enabled=True)
-    model_summary = quality.write_summary(out / "qa-summary-public.json", out.name, qa["technical_passed"], editorial, visual, 1)
+    model_summary = quality.write_summary(out / "qa-summary-public.json", out.name, qa["technical_passed"], editorial, visual, visual_attempts)
     qa["release_ready"] = qa["technical_passed"] and model_summary["model"]["passed"]
     if args.quality_model:
         qa["passed"] = qa["release_ready"]

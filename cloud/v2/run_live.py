@@ -180,28 +180,25 @@ def main() -> int:
 
     # 3. Audio + captions.
     timings["audio_s"] = round(run([sys.executable, "audio_live.py"], work, env, "Kokoro af_heart narration + approved existing soundtrack"), 2)
+    audio_retry=0
+    initial_total=float(json.loads((work / "live-timing.json").read_text())["total"])
+    if live_news.adjust_short_script_for_duration(brief,initial_total):
+        audio_retry=1
+        (work / "live-brief.json").write_text(json.dumps(brief,ensure_ascii=False,indent=2)+"\n")
+        editorial=quality.review_with_model("editorial",brief,enabled=args.quality_model)
+        timings["audio_s"] += round(run([sys.executable,"audio_live.py"],work,env,"bounded script-duration retry; no speedup"),2)
     # 4. Picture + cover.
     timings["picture_s"] = round(run([sys.executable, "render_live.py"], work, env, "original code-generated picture render"), 2)
     picture = work / "Live-Picture.mp4"
     visual = {"enabled":False,"passed":False,"score":None,"issues":[],"elapsed_seconds":0}
-    attempts = 1
+    attempts = 1+audio_retry
+    qa_brief=dict(brief,qa_cover_title="TOP 10 NEWS TODAY")
     if args.quality_model:
         local_timing = json.loads((work / "live-timing.json").read_text())
         timestamps = [float(a)+float(b)*0.5 for a,b in zip(local_timing["starts"][1:11],local_timing["durations"][1:11])]
         frames = quality.sample_frames(picture, work / "live-cover.jpg", timestamps, work / "model-qa-frames")
-        visual = quality.review_with_model("visual", frames, brief, ROOT / "references" / "APPROVED-English-Thumbnail.jpg", enabled=True)
-        # Only one bounded retry: replace flagged illustrative media with original scene graphics.
-        rejected = {i["scene_rank"] for i in visual.get("issues",[]) if i["code"]=="irrelevant_media" and i["severity"]=="blocking"}
-        if 0 in rejected:
-            rejected.add(1)
-        changed = False
-        for item in brief["items"]:
-            if item["rank"] in rejected and item.get("media"):
-                item.pop("media", None)
-                item["visual_type"] = "code_generated"
-                item["visual_license"] = "original_project_generated"
-                item["visual_attribution"] = "InformalBuff original illustration; not event footage"
-                changed = True
+        visual = quality.review_with_model("visual", frames, qa_brief, None, enabled=True)
+        changed=quality.apply_irrelevant_media_fallback(brief,visual)
         if changed:
             attempts += 1
             (work / "live-brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=2)+"\n")
@@ -209,7 +206,8 @@ def main() -> int:
             (out / "rights-ledger.json").write_text(json.dumps(ledger, indent=2, ensure_ascii=False)+"\n")
             timings["picture_s"] += round(run([sys.executable, "render_live.py"], work, env, "bounded model-guided picture retry"), 2)
             frames = quality.sample_frames(picture, work / "live-cover.jpg", timestamps, work / "model-qa-frames")
-            retry = quality.review_with_model("visual", frames, brief, ROOT / "references" / "APPROVED-English-Thumbnail.jpg", enabled=True)
+            qa_brief=dict(brief,qa_cover_title="TOP 10 NEWS TODAY")
+            retry = quality.review_with_model("visual", frames, qa_brief, None, enabled=True)
             retry["elapsed_seconds"] += visual.get("elapsed_seconds",0)
             visual = retry
     mix = work / "live-mix.wav"
