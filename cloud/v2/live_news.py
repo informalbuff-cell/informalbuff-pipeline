@@ -451,6 +451,37 @@ def _hook_phrase(title: str) -> str:
     return _spoken_title(s)
 
 
+def ensure_spoken_depth(items: list[dict], target_words: int = 112, max_words: int = 128) -> int:
+    """Add one short literal body sentence to short-spoken stories up to target.
+
+    Short headlines otherwise make the 60 s format under-run; only complete
+    sentences already extracted and verified from the fetched article body are
+    eligible. No invented filler.
+    """
+    total = sum(len(str(i.get("spoken") or "").split()) for i in items)
+    if total >= target_words:
+        return total
+    cands = []
+    for item in items:
+        for c in item.get("context_sentences") or []:
+            text = str(c.get("text") or "").strip()
+            w = len(text.split())
+            if c.get("verified") is True and 8 <= w <= 24 and text and text[-1] in ".!?":
+                cands.append((w, item, text))
+    cands.sort(key=lambda x: x[0])
+    touched: set[int] = set()
+    for w, item, text in cands:
+        if total >= target_words:
+            break
+        if id(item) in touched or total + w > max_words:
+            continue
+        base = str(item.get("spoken") or "").rstrip(" .!?")
+        item["spoken"] = f"{base}. {text}"
+        total += w
+        touched.add(id(item))
+    return total
+
+
 def build_live_brief(out_path: Path) -> dict:
     stories = select_live_stories()
     now = _now()
@@ -489,6 +520,7 @@ def build_live_brief(out_path: Path) -> dict:
             "visual_attribution": "InformalBuff original code-generated illustration/map composition; no event footage or publisher image used",
             "verification": st.get("verification") or {},
         })
+    ensure_spoken_depth(items)
     hook_candidates = [i for i in items if len(str(i["head"]).split()) <= 14][:2]
     if len(hook_candidates) < 2:
         hook_candidates = items[:2]
