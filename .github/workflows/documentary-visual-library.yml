@@ -1,0 +1,39 @@
+name: Documentary visual library synthetic frame proof
+on:
+  push:
+    branches: [test/documentary-visual-library]
+    paths: [cloud/v2/qa_requests/documentary-visual-library-once.json]
+permissions:
+  contents: read
+concurrency:
+  group: isolated-documentary-visual-library
+  cancel-in-progress: false
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Isolated renderer test requirements
+        run: |
+          echo "DOC_FRAME_PROOF_DIR=$RUNNER_TEMP/documentary-frame-proof" >> "$GITHUB_ENV"
+          python -m pip install -q numpy Pillow pytest cryptography==45.0.7
+      - name: Deterministic source, rights, numeric, scene cut and actual pixel tests
+        run: python -m pytest -q cloud/v2/tests/test_documentary_visual_library.py
+      - name: Encrypt only fictional frame samples
+        run: python cloud/v2/documentary_frame_proof.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: documentary-frame-proof-encrypted
+          path: ${{ runner.temp }}/documentary-frame-proof/frame-proof.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Always remove synthetic fixture frames
+        if: always()
+        run: rm -rf -- "$DOC_FRAME_PROOF_DIR"
+# No audio, speech generation, video render, source/news fetch, paid provider, production changes or publishing.
